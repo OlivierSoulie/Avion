@@ -5,7 +5,8 @@
   "description": "Profil de la famille TBM 960 / 980. Noms relus sur le XML de DAHER_TBM_V0.9.N le 25/11/2026. Reproduit le 005 (CR-1), y compris ses défauts listés dans sprints/sprint-001/defauts-005.md.",
   "detect": {
     "parameters": ["Exterior_PaintScheme", "Interior_PerforatedSeatOptions"],
-    "bookmarkPrefixes": ["Interior_PrestigeSelection_"]
+    "bookmarkPrefixes": ["Interior_PrestigeSelection_"],
+    "nameContains": ["TBM"]
   },
   "labels": {
     "airplaneName": [

@@ -82,6 +82,7 @@ function checkDetect(detect, errors) {
     }
     if (!isStringArray(detect.parameters)) errors.push('detect.parameters doit etre une liste de textes non vides');
     if (!isStringArray(detect.bookmarkPrefixes)) errors.push('detect.bookmarkPrefixes doit etre une liste de textes non vides');
+    if (detect.nameContains !== undefined && !isStringArray(detect.nameContains)) errors.push('detect.nameContains doit etre une liste de textes non vides');
 }
 
 /** Les cles servent dans des selecteurs CSS et des identifiants : motif restreint (revue S1-T18, C5) */

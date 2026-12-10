@@ -3,7 +3,7 @@
  * @module profile/profile-selector
  * @version 1.0
  * @description Fonctions pures sur des listes deja extraites du XML (aucun DOM, aucun reseau).
- *              Le nom de la base n'intervient jamais.
+ *              Le nom de la base n'intervient qu'en dernier recours, si aucune signature ne correspond (G-5).
  */
 
 import { log } from '../logger.js';
@@ -67,14 +67,36 @@ export function findCandidates(profiles, parameterNames, bookmarkNames) {
 }
 
 /**
- * Applique les trois niveaux de choix : explicite (URL), detection, repli (selecteur)
+ * Liste les identifiants des profils dont un texte de detect.nameContains apparait dans le nom de la base
+ * @param {Object<string, Object>} profiles - Profils charges, par identifiant
+ * @param {string} baseName - Nom de la base (attribut name de la racine du XML)
+ * @returns {string[]} Identifiants candidats par le nom, dans l'ordre de l'objet (inclusion sans casse)
+ */
+export function findCandidatesByName(profiles, baseName) {
+    try {
+        if (!profiles || typeof profiles !== 'object' || typeof baseName !== 'string' || baseName === '') return [];
+        const name = baseName.toLowerCase();
+        return Object.keys(profiles).filter((id) => {
+            const list = profiles[id] && profiles[id].detect && profiles[id].detect.nameContains;
+            return Array.isArray(list) && list.some((text) => typeof text === 'string' && text !== '' && name.includes(text.toLowerCase()));
+        });
+    } catch (error) {
+        log.error('profile-selector : findCandidatesByName', error.message);
+        return [];
+    }
+}
+
+/**
+ * Applique les niveaux de choix : explicite (URL), detection, repli (selecteur)
  * @param {Object} input
  * @param {string} [input.urlSearch] - Partie "search" de l'URL
  * @param {Object<string, Object>} [input.profiles] - Profils du registre, deja charges, par identifiant
  * @param {string[]} [input.parameterNames] - Parametres de la base
  * @param {string[]} [input.bookmarkNames] - Signets de la base
+ * @param {string} [input.baseName] - Nom de la base, utilise seulement si aucune signature ne correspond
  * @returns {{status: string, profileId: (string|null), candidates: string[], message: string}}
  *   status : "explicit" (id a charger directement), "detected" (un seul profil),
+ *   "detected-by-name" (aucune signature, un seul profil par le nom de la base),
  *   "invalid-id" (id d'URL refuse), "none" (selecteur : aucune signature), "ambiguous" (selecteur : plusieurs),
  *   "error" (entree inutilisable)
  */
@@ -100,6 +122,10 @@ export function selectProfile(input) {
             return { status: 'detected', profileId: candidates[0], candidates, message: `Profil détecté : ${candidates[0]}` };
         }
         if (candidates.length === 0) {
+            const byName = findCandidatesByName(input.profiles, input.baseName);
+            if (byName.length === 1) {
+                return { status: 'detected-by-name', profileId: byName[0], candidates: byName, message: `Profil choisi par le nom de la base : ${byName[0]}` };
+            }
             return { status: 'none', profileId: null, candidates, message: 'Aucun profil ne correspond à cette base : choisir un profil dans la liste.' };
         }
         return {

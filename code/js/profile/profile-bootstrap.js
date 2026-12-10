@@ -4,7 +4,7 @@
  * @version 1.0
  * @description Charge le registre et les profils, applique le selecteur sur les noms extraits du XML, valide puis
  *              active le profil choisi (setProfile). Ne touche ni a l'interface ni a l'etat de l'application.
- *              Le nom de la base n'intervient jamais.
+ *              Le nom de la base (attribut name de la racine) n'intervient qu'en dernier recours.
  */
 
 import { loadRegistry, loadProfile, loadAllProfiles } from './profile-loader.js';
@@ -64,7 +64,16 @@ export function extractBookmarkNames(xmlDoc) {
 }
 
 /**
- * Cherche le profil a activer : URL, puis detection ; sinon un message qui dit pourquoi
+ * @param {Object} xmlDoc - Document XML de la base
+ * @returns {string} Attribut name de l'element racine, chaine vide si absent
+ */
+export function extractBaseName(xmlDoc) {
+    const root = xmlDoc && xmlDoc.documentElement;
+    return (root && typeof root.getAttribute === 'function' && root.getAttribute('name')) || '';
+}
+
+/**
+ * Cherche le profil a activer : URL, puis signature, puis nom de la base ; sinon un message qui dit pourquoi
  * @param {Object} xmlDoc - Document XML de la base
  * @param {string} urlSearch - Partie "search" de l'URL
  * @param {Object} options - Options de profile-loader (fetchFn, baseUrl)
@@ -81,7 +90,8 @@ async function chooseProfile(xmlDoc, urlSearch, options) {
         urlSearch,
         profiles: profiles.value,
         parameterNames: extractParameterNames(xmlDoc),
-        bookmarkNames: extractBookmarkNames(xmlDoc)
+        bookmarkNames: extractBookmarkNames(xmlDoc),
+        baseName: extractBaseName(xmlDoc)
     });
 }
 
