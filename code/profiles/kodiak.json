@@ -1,0 +1,400 @@
+{
+  "schema": 1,
+  "id": "kodiak",
+  "label": "Kodiak 100 / 900",
+  "description": "Profil de la famille Kodiak 100 / 900, aligné sur la base de référence DAHER_KODIAK_V0.7 (lue le 08/12/2026).",
+  "detect": {
+    "parameters": [
+      "Version",
+      "Door_pilot",
+      "Interior_CabinHarmony_SeatCovers"
+    ],
+    "bookmarkPrefixes": [
+      "Interior_CabinHarmony_"
+    ]
+  },
+  "labels": {
+    "airplaneName": [
+      {
+        "versionContains": "K100",
+        "name": "Kodiak 100"
+      },
+      {
+        "versionContains": "K900",
+        "name": "Kodiak 900"
+      },
+      {
+        "default": "Kodiak"
+      }
+    ],
+    "defaultRegistration": [
+      {
+        "versionContains": "K100",
+        "value": "N100KD"
+      },
+      {
+        "versionContains": "K900",
+        "value": "N900KD"
+      },
+      {
+        "default": "N100KD"
+      }
+    ]
+  },
+  "controls": [
+    {
+      "key": "version",
+      "parameter": "Version",
+      "section": "exterior",
+      "group": "Avion",
+      "widget": "select",
+      "label": "Modèle",
+      "onChange": "defaultRegistrationFromVersion"
+    },
+    {
+      "key": "equipments",
+      "parameter": "Equipment",
+      "section": "exterior",
+      "group": "Équipements",
+      "widget": "select",
+      "label": "Équipement"
+    },
+    {
+      "key": "spinner",
+      "parameter": "Exterior_Spinner",
+      "section": "exterior",
+      "group": "Hélice",
+      "widget": "select",
+      "label": "Finition",
+      "format": "spinner"
+    },
+    {
+      "key": "logoKodiak",
+      "parameter": "Exterior_Logo_KODIAK",
+      "section": "exterior",
+      "group": "Logo KODIAK",
+      "widget": "select",
+      "label": "Logo"
+    },
+    {
+      "key": "logoXxx",
+      "parameter": "Exterior_Logo_XXX",
+      "section": "exterior",
+      "group": "Logo XXX",
+      "widget": "select",
+      "label": "Logo"
+    },
+    {
+      "key": "doorPilot",
+      "parameter": "Door_pilot",
+      "section": "common",
+      "widget": "toggle",
+      "label": "Portes pilote et copilote",
+      "fallback": "Closed",
+      "values": {
+        "off": "Closed",
+        "on": "Open",
+        "offLabel": "Fermée",
+        "onLabel": "Ouverte"
+      }
+    },
+    {
+      "key": "doorPassenger",
+      "parameter": "Door_passenger",
+      "section": "common",
+      "widget": "toggle",
+      "label": "Porte passager",
+      "fallback": "Closed",
+      "values": {
+        "off": "Closed",
+        "on": "Open",
+        "offLabel": "Fermée",
+        "onLabel": "Ouverte"
+      }
+    },
+    {
+      "key": "seatCovers",
+      "parameter": "Interior_CabinHarmony_SeatCovers",
+      "section": "interior",
+      "group": "Sièges",
+      "widget": "select",
+      "label": "Cuir des sièges",
+      "presetMember": true
+    },
+    {
+      "key": "seatbelts",
+      "parameter": "Interior_CabinHarmony_Seatbelts",
+      "section": "interior",
+      "group": "Sièges",
+      "widget": "select",
+      "label": "Ceintures",
+      "presetMember": true
+    },
+    {
+      "key": "carpet",
+      "parameter": "Interior_CabinHarmony_Carpet",
+      "section": "interior",
+      "group": "Matériaux",
+      "widget": "select",
+      "label": "Tapis",
+      "presetMember": true
+    },
+    {
+      "key": "amenityPanels",
+      "parameter": "Interior_CabinHarmony_AmenityPanels",
+      "section": "interior",
+      "group": "Panneaux",
+      "widget": "select",
+      "label": "Panneaux d'agrément",
+      "presetMember": true
+    },
+    {
+      "key": "headLinePanel",
+      "parameter": "Interior_CabinHarmony_HeadLinerPanel",
+      "section": "interior",
+      "group": "Panneaux",
+      "widget": "select",
+      "label": "Plafond",
+      "presetMember": true
+    },
+    {
+      "key": "topSidePanel",
+      "parameter": "Interior_CabinHarmony_TopSidePanel",
+      "section": "interior",
+      "group": "Panneaux",
+      "widget": "select",
+      "label": "Panneau supérieur",
+      "presetMember": true
+    },
+    {
+      "key": "bottomSidePanel",
+      "parameter": "Interior_CabinHarmony_BottomSidePanel",
+      "section": "interior",
+      "group": "Panneaux",
+      "widget": "select",
+      "label": "Panneau inférieur",
+      "presetMember": true
+    },
+    {
+      "key": "sidePanelDetails",
+      "parameter": "Interior_CabinHarmony_SidePanelDetails",
+      "section": "interior",
+      "group": "Panneaux",
+      "widget": "select",
+      "label": "Détails des panneaux",
+      "presetMember": true
+    },
+    {
+      "key": "sidePanelStrip",
+      "parameter": "Interior_CabinHarmony_SidePanelStrip",
+      "section": "interior",
+      "group": "Panneaux",
+      "widget": "select",
+      "label": "Bande des panneaux",
+      "presetMember": true
+    },
+    {
+      "key": "luggageArea",
+      "parameter": "Interior_CabinHarmony_LuggageArea",
+      "section": "interior",
+      "group": "Matériaux",
+      "widget": "select",
+      "label": "Soute à bagages",
+      "presetMember": true
+    },
+    {
+      "key": "tablet",
+      "parameter": "Interior_Options_Tablet",
+      "section": "interior",
+      "widget": "toggle",
+      "label": "Tablette (K100)",
+      "fallback": "Off",
+      "values": {
+        "off": "Off",
+        "on": "On",
+        "offLabel": "Sans",
+        "onLabel": "Avec"
+      }
+    },
+    {
+      "key": "cabinet",
+      "parameter": "Interior_Options_Cabinet",
+      "section": "interior",
+      "widget": "toggle",
+      "label": "Storage cabinet (K100)",
+      "fallback": "Off",
+      "values": {
+        "off": "Off",
+        "on": "On",
+        "offLabel": "Sans",
+        "onLabel": "Avec"
+      }
+    }
+  ],
+  "colorZones": [
+    {
+      "key": "zoneA",
+      "parameter": "Exterior_Colors_ZoneA",
+      "label": "Zone A",
+      "letter": "A"
+    },
+    {
+      "key": "zoneB",
+      "parameter": "Exterior_Colors_ZoneB",
+      "label": "Zone B",
+      "letter": "B"
+    },
+    {
+      "key": "zoneC",
+      "parameter": "Exterior_Colors_ZoneC",
+      "label": "Zone C",
+      "letter": "C"
+    }
+  ],
+  "paint": {
+    "parameter": "Exterior_PaintScheme",
+    "bookmarkPrefix": "Exterior_",
+    "mechanism": "tbmPairs",
+    "zoneEmitOrder": [
+      "zoneA",
+      "zoneB",
+      "zoneC"
+    ]
+  },
+  "scene": {
+    "decor": {
+      "parameter": "Decor",
+      "format": "decor"
+    },
+    "position": {
+      "parameter": "Position",
+      "interiorValue": "Interieur"
+    },
+    "backplate": {
+      "parameter": "InterieurBackplate",
+      "on": "ON",
+      "off": "OFF",
+      "onWhen": {
+        "view": "interior",
+        "decors": [
+          "Tarmac"
+        ]
+      }
+    }
+  },
+  "registration": {
+    "styleParameter": "Exterior_RegistrationNumber_Style",
+    "mechanism": "tbmAnchors",
+    "styles": {
+      "slanted": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "straight": [
+        "F",
+        "G",
+        "H",
+        "I",
+        "J"
+      ]
+    },
+    "defaultFontType": "slanted"
+  },
+  "views": {
+    "exterior": {
+      "groupPattern": "Exterieur_Decor{decor}",
+      "groupContains": "Decor{decor}",
+      "fallbackGroup": "Exterieur_DecorStudio"
+    },
+    "interior": {
+      "group": "Interieur"
+    },
+    "configuration": {
+      "group": "Configuration",
+      "decor": "Studio",
+      "registrationCameraPattern": "RegistrationNumber_{paintScheme}",
+      "decorCameraPrefix": "Decor",
+      "presetCamera": "PrestigeSelection",
+      "presetProduct": "PresetThumbnail"
+    },
+    "overview": {
+      "group": "Overview",
+      "mainIndex": 0,
+      "secondaryIndices": [
+        1,
+        2,
+        3
+      ]
+    },
+    "pdf": {
+      "group": "Overview",
+      "cameraIndices": [
+        4,
+        5,
+        6
+      ],
+      "decor": "Studio",
+      "mainCamera": {
+        "groupPattern": "Exterieur_Decor{decor}",
+        "index": 1
+      },
+      "hotspotsFile": "data/pdf-hotspots.json",
+      "defaultPaintScheme": "Mono"
+    }
+  },
+  "configuration": {
+    "order": [
+      "version",
+      "paint",
+      "decor",
+      "position",
+      "equipments",
+      "spinner",
+      "logoKodiak",
+      "logoXxx",
+      "doorPilot",
+      "doorPassenger",
+      "registrationStyle",
+      "seatCovers",
+      "seatbelts",
+      "carpet",
+      "amenityPanels",
+      "headLinePanel",
+      "topSidePanel",
+      "bottomSidePanel",
+      "sidePanelDetails",
+      "sidePanelStrip",
+      "luggageArea",
+      "tablet",
+      "cabinet",
+      "backplate"
+    ]
+  },
+  "ignored": [
+    "Exterior_RegistrationNumber_Font",
+    "Exterior_RegistrationNumber_Material"
+  ],
+  "interiorPreset": {
+    "key": "prestige",
+    "label": "Harmonie",
+    "fieldLabel": "Cabin Harmonie",
+    "bookmarkPrefix": "Interior_CabinHarmony_",
+    "bookmarkSuffix": {
+      "separator": "_",
+      "control": "version"
+    },
+    "apply": "fillMembers",
+    "matchOn": [
+      "seatCovers",
+      "seatbelts",
+      "carpet",
+      "headLinePanel",
+      "topSidePanel",
+      "bottomSidePanel",
+      "sidePanelStrip"
+    ]
+  }
+}

@@ -7,11 +7,14 @@
 import { buildPayloadForSingleCamera } from './payload-builder.js';
 import { callLumiscapheAPI } from './api-client.js';
 import {
+    findCameraGroupId,
     getDatabaseXML,
     getCameraListFromGroup,
     getProductIdByName,          // US-049 [T049-1]
     parsePrestigeBookmarkOrdered  // US-049 [T049-4]
 } from './xml-parser.js';
+import { requireProfile, getView } from '../profile/profile-store.js';
+import { getRegistrationCameraNames, listRegistrationStyles } from '../profile/profile-views.js';
 
 /**
  * US-042 (Simplifié) : Génère les rendus pour la vue Configuration
@@ -25,45 +28,39 @@ import {
 export async function fetchConfigurationImages(config) {
 
     try {
-        // 1. Récupérer le groupe Configuration
-        const xmlDoc = await getDatabaseXML();
-        const groups = xmlDoc.querySelectorAll('Group');
-        let configGroupId = null;
-
-        for (let group of groups) {
-            if (group.getAttribute('name') === 'Configuration') {
-                configGroupId = group.getAttribute('id');
-                break;
-            }
-        }
-
-        if (!configGroupId) {
-            throw new Error('Groupe Configuration non trouvé dans le XML');
-        }
+        // 1. Récupérer le groupe Configuration (views.configuration du profil)
+        const profile = requireProfile();
+        const view = getView('configuration');
+        if (!view) throw new Error('Vue "configuration" absente du profil');
+        const configGroupId = await findCameraGroupId(config.decor, 'configuration');
 
         // 2. Récupérer toutes les caméras
         const cameras = await getCameraListFromGroup(configGroupId);
 
         // 3. Filtrer les caméras et organiser par sections
+        // Une section n'est construite que si sa clé de profil existe (ADR-001 amendement A6)
         const avionImages = [];
         const registrationImages = [];
         const prestigeImages = [];
         const decorImages = [];
 
-        const registrationStyles = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
-        // IMPORTANT: Les caméras RegistrationNumber sont nommées selon le PAINT SCHEME, pas le décor !
+        const registrationStyles = listRegistrationStyles(profile.registration);
+        // IMPORTANT: Les caméras d'immatriculation sont nommées selon le PAINT SCHEME, pas le décor !
         // Extraire le nom court du paintScheme (ex: "Alize_2_B-0_..." → "Alize")
         const paintSchemeName = config.paintScheme.split('_')[0];
-        const targetRegistrationName = `RegistrationNumber_${paintSchemeName}`;
-
+        const registrationNames = view.registrationCameraPattern
+            ? getRegistrationCameraNames(view.registrationCameraPattern, paintSchemeName)
+            : null;
+        const presetCameraName = view.presetCamera || null;
+        const label = profile.interiorPreset ? profile.interiorPreset.label : '';
 
         for (let i = 0; i < cameras.length; i++) {
             const camera = cameras[i];
 
-            // Cas 1 : Caméra RegistrationNumber correspondant au paint scheme actuel
-            if (camera.name === targetRegistrationName) {
+            // Cas 1 : Caméra d'immatriculation correspondant au paint scheme actuel
+            if (registrationNames && camera.name === registrationNames.exact) {
 
-                // Shooter avec tous les styles A à J
+                // Shooter avec tous les styles du profil
                 for (let styleIdx = 0; styleIdx < registrationStyles.length; styleIdx++) {
                     const style = registrationStyles[styleIdx];
 
@@ -89,7 +86,7 @@ export async function fetchConfigurationImages(config) {
                                 url: images[0].url,
                                 cameraId: camera.id,
                                 cameraName: `${camera.name} (Style ${style})`,
-                                groupName: 'Configuration',
+                                groupName: view.group,
                                 ratioType: camera.ratioType
                             });
                         } else {
@@ -103,12 +100,15 @@ export async function fetchConfigurationImages(config) {
 
             }
             // US-049 [T049-7] : Cas spécial PrestigeSelection → Générer UNE vignette composite (prestige sélectionné)
-            else if (camera.name === 'PrestigeSelection') {
+            else if (presetCameraName && camera.name === presetCameraName) {
+
+                // Harmonie vide (profil avec `bookmarkSuffix`, aucune couleur pour cet avion) : ni vignette ni erreur
+                if (profile.interiorPreset && profile.interiorPreset.bookmarkSuffix && !config.prestige) continue;
 
                 try {
                     // US-049 OPTIMISÉ : Générer SEULEMENT le prestige actuellement sélectionné
                     const compositeImage = await generatePrestigeCompositeImage(
-                        config.prestige,  // Ex: "Oslo", "London", etc.
+                        config.prestige,  // Nom du réglage d'ambiance courant
                         config,
                         cameras,
                         configGroupId
@@ -123,7 +123,7 @@ export async function fetchConfigurationImages(config) {
                 continue;
             }
             // Cas 2 : Caméra RegistrationNumber mais pas le bon paint scheme → IGNORER
-            else if (camera.name.startsWith('RegistrationNumber_')) {
+            else if (registrationNames && camera.name.startsWith(registrationNames.prefix)) {
                 continue;
             }
             // Cas 3 : Autre caméra (paint scheme, Spinner, Colors, etc.) → GARDER
@@ -133,11 +133,11 @@ export async function fetchConfigurationImages(config) {
 
 
                 try {
-                    // Shooter avec décor Studio
+                    // Shooter avec le décor imposé à la vue Configuration (views.configuration.decor)
                     const payload = await buildPayloadForSingleCamera({
                         ...config,
                         cameraId: camera.id,
-                        decor: 'Studio',
+                        decor: view.decor,
                         imageWidth: width,
                         imageHeight: height
                     });
@@ -149,12 +149,12 @@ export async function fetchConfigurationImages(config) {
                             url: images[0].url,
                             cameraId: camera.id,
                             cameraName: camera.name,
-                            groupName: 'Configuration',
+                            groupName: view.group,
                             ratioType: camera.ratioType
                         };
 
                         // Classifier par section
-                        const isDecor = camera.name.match(/^Decor/);
+                        const isDecor = view.decorCameraPrefix && camera.name.startsWith(view.decorCameraPrefix);
                         if (isDecor) {
                             decorImages.push(imageData);
                         } else {
@@ -188,13 +188,13 @@ export async function fetchConfigurationImages(config) {
 
         // Section PRESTIGE SELECTION (avec nom du prestige)
         if (prestigeImages.length > 0) {
-            finalImages.push({ type: 'divider', label: `Prestige Selection - ${config.prestige}` });
+            finalImages.push({ type: 'divider', label: `${label} Selection - ${config.prestige}` });
             finalImages.push(...prestigeImages);
         }
 
         // Section DECOR
         if (decorImages.length > 0) {
-            finalImages.push({ type: 'divider', label: 'Decor' });
+            finalImages.push({ type: 'divider', label: 'Décor' });
             finalImages.push(...decorImages);
         }
 
@@ -247,7 +247,7 @@ async function assembleImagesHorizontally(imageUrls, width, height) {
 
         // 3. Dessiner les images côte à côte sur le canvas
         loadedImages.forEach((img, index) => {
-            const x = index * width;  // Position X : 0, 30, 60, ..., 270
+            const x = index * width;  // abscisse de la vignette : 0, 30, 60, ..., 270
             ctx.drawImage(img, x, 0, width, height);
         });
 
@@ -272,21 +272,23 @@ async function assembleImagesHorizontally(imageUrls, width, height) {
  * @returns {Promise<Object>} {url, cameraId, cameraName, groupName, ratioType}
  */
 async function generatePrestigeCompositeImage(prestigeName, config, cameras, configGroupId) {
+    const view = getView('configuration');
+    const label = requireProfile().interiorPreset.label;
 
     try {
         // 1. Récupérer le XML et parser le bookmark prestige (ordre matériaux)
         const xmlDoc = await getDatabaseXML();
-        const materials = parsePrestigeBookmarkOrdered(xmlDoc, prestigeName);
+        const materials = parsePrestigeBookmarkOrdered(xmlDoc, prestigeName, config);
 
-        // 2. Récupérer l'ID du produit "PresetThumbnail"
-        const presetProductId = await getProductIdByName("PresetThumbnail");
+        // 2. Récupérer l'ID du produit des vignettes (views.configuration.presetProduct)
+        const presetProductId = await getProductIdByName(view.presetProduct);
 
-        // 3. Trouver la caméra "PrestigeSelection"
-        const prestigeCamera = cameras.find(cam => cam.name === 'PrestigeSelection');
+        // 3. Trouver la caméra du réglage d'ambiance (views.configuration.presetCamera)
+        const prestigeCamera = cameras.find(cam => cam.name === view.presetCamera);
         if (!prestigeCamera) {
-            console.error('   ❌ Caméra PrestigeSelection INTROUVABLE !');
+            console.error(`   ❌ Caméra ${view.presetCamera} INTROUVABLE !`);
             console.error('   > Caméras disponibles:', cameras.map(c => c.name));
-            throw new Error('Caméra PrestigeSelection introuvable dans le groupe Configuration');
+            throw new Error(`Caméra ${view.presetCamera} introuvable dans le groupe ${view.group}`);
         }
 
         // 4. Générer les 10 mini-vignettes (1 appel API par matériau)
@@ -294,7 +296,7 @@ async function generatePrestigeCompositeImage(prestigeName, config, cameras, con
 
         for (let i = 0; i < materials.length; i++) {
             const material = materials[i];
-            const materialName = material.split('.')[0];  // Ex: "Interior_Carpet"
+            const materialName = material.split('.')[0];  // nom du matériau, avant le point
 
 
             try {
@@ -307,7 +309,7 @@ async function generatePrestigeCompositeImage(prestigeName, config, cameras, con
 
                 const payload = await buildPayloadForSingleCamera({
                     cameraId: prestigeCamera.id,
-                    productId: presetProductId,  // ⭐ Produit PresetThumbnail
+                    productId: presetProductId,  // ⭐ produit des vignettes de réglage
                     configurationString: presetConfig,  // ⭐ US-049 : Format "Material.XXX"
                     skipExtras: true,  // ⭐ US-049 : Pas de materials/materialMultiLayers/surfaces
                     imageWidth: 30,
@@ -342,8 +344,8 @@ async function generatePrestigeCompositeImage(prestigeName, config, cameras, con
         const result = {
             url: compositeDataURL,
             cameraId: prestigeCamera.id,
-            cameraName: `Prestige ${prestigeName}`,
-            groupName: 'Configuration',
+            cameraName: `${label} ${prestigeName}`,
+            groupName: view.group,
             ratioType: '3:1'  // Ratio spécial 300×100
         };
 

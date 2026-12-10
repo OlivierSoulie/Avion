@@ -4,12 +4,8 @@
  */
 
 import { getConfig, setConfig, updateConfig, setImages, setLoading, setError, hashConfig, getLastPayload, getLastHotspotPayload, getViewType, getPDFCamera0SnapshotPayload, getPDFCamera0HotspotPayload } from './state.js';
-import {
-    STYLES_SLANTED,
-    STYLES_STRAIGHT,
-    getAirplaneType
-    // IMPORTANT : Toutes les valeurs de configuration viennent du XML via loadDefaultConfigFromXML()
-} from './config.js';
+// IMPORTANT : Toutes les valeurs de configuration viennent du XML via loadDefaultConfigFromXML(),
+// les noms de paramètres et les ordres viennent du profil (code/profiles/)
 import {
     renderMosaic,
     renderConfigMosaic,
@@ -33,41 +29,20 @@ import {
     exitSelectionMode,
     downloadSelectedImages,
     initMobileMenu, // Menu burger mobile
-    initColorZones, // Gestion des couleurs
-    populateColorZone,
-    syncZonesWithPaintScheme,
-    filterColorDropdown,
     renderPDFMosaic,
     initConfigSchemaModal // Modal Documentation XML
 } from './ui/index.js';
-import { fetchRenderImages, fetchConfigurationImages, fetchOverviewImages, generatePDFView, generatePDFMosaic, fetchDatabases, setDatabaseId, getDatabaseId, getDefaultConfig, getInteriorPrestigeConfig as parsePrestigeConfig, getDatabaseXML, getExteriorColorZones, parsePaintSchemeBookmark, getInteriorOptionsFromXML, getExteriorOptionsFromXML, getCameraListFromGroup, validateConfigForDatabase, getPDFCameraId, getPDFCameras } from './api/index.js';
-import { analyzeDatabaseStructure, exportStructureAsJSON } from './api/database-analyzer.js';
-import { buildMinimalHotspotPayload } from './api/hotspot.js';
+import { fetchRenderImages, fetchConfigurationImages, validateConfigForDatabase } from './api/index.js';
 import { loadDefaultConfigFromXML } from './api/config-loader.js';
 import { loadDatabases } from './api/database-loader.js';
-import { downloadJSON } from './utils/json-export.js';
+import { ensureProfileWithPicker } from './ui/profile-picker.js';
+import { initCompatPanel } from './ui/compat-panel.js';
 import { attachEventListeners } from './ui/events/index.js';
-import { currentDatabaseStructure } from './ui/config-schema-modal.js';
-import { colorZonesData } from './ui/color-manager.js';
-import { populateAllDropdowns } from './ui/index.js';
-import {
-    populateSelect,
-    populateDropdown,
-    hidePDFViewer,
-    toggleViewControls,
-    updateDefaultImmatFromModel,
-    updateStyleDropdown,
-    initAccordion,
-    checkViewAvailability,
-    checkActionButtonsAvailability,
-    checkConfigFieldsAvailability
-} from './utils/validators.js';
+import { toggleViewControls, initAccordion } from './utils/validators.js';
+import { applyDefaultRegistration } from './ui/controls/control-actions.js';
+import { findSelect, setSelectValue } from './ui/controls/control-dom.js';
 import { log } from './logger.js';
 
-
-
-
-// ======================================
 // ======================================
 // US-019 : Gestion des bases de données
 // ======================================
@@ -90,29 +65,20 @@ import { log } from './logger.js';
  */
 async function initUI() {
 
+    // US-004 : afficher le contrôle de compatibilité profil/base à chaque activation de profil
+    initCompatPanel();
+
     // US-019: Charger les bases de données en premier
     await loadDatabases();
 
-    const config = getConfig();
-
-    // Peupler tous les dropdowns depuis le XML
-    try {
-        await populateAllDropdowns();
-    } catch (error) {
-        log.error('Erreur chargement options depuis XML:', error);
-        // En cas d'erreur, les dropdowns resteront vides
+    // Choisir le profil sur le XML de la base courante (détection, sélecteur à l'écran si besoin) avant de lire un
+    // nom de paramètre ; les contrôles sont construits par loadDefaultConfigFromXML()
+    const profileResult = await ensureProfileWithPicker();
+    if (!profileResult.ok) {
+        log.error('Profil non activé :', profileResult.message);
+        showError(profileResult.message);
+        return false;
     }
-
-    // Initialiser les radio buttons perforation
-    const perforatedRadios = document.querySelectorAll('input[name="perforated-seat"]');
-    perforatedRadios.forEach(radio => {
-        if (radio.value === config.perforatedSeatOptions) {
-            radio.checked = true;
-        }
-    });
-
-    // Peupler les zones de couleurs personnalisées
-    await initColorZones();
 
     // US-032 : Event listeners mode sélection
     const btnBulkDownload = document.getElementById('btnBulkDownload');
@@ -123,6 +89,7 @@ async function initUI() {
     btnCancelSelection?.addEventListener('click', exitSelectionMode);
     btnDownloadSelected?.addEventListener('click', downloadSelectedImages);
 
+    return true;
 }
 
 // ======================================
@@ -178,9 +145,8 @@ async function loadRender() {
             setConfig(validatedConfig);
 
             // Mettre à jour les dropdowns pour refléter les corrections
-            const selectDecor = document.getElementById('selectDecor');
-            if (selectDecor && validatedConfig.decor) {
-                selectDecor.value = validatedConfig.decor;
+            if (validatedConfig.decor) {
+                setSelectValue(findSelect('decor'), validatedConfig.decor);
             }
         }
 
@@ -309,19 +275,34 @@ async function loadRender() {
 // ======================================
 
 /**
+ * Rouvre la page sans le paramètre d'adresse `profile` (issue d'un profil demandé introuvable)
+ * @returns {void}
+ */
+function reopenWithoutProfileParam() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('profile');
+    window.location.assign(url.toString());
+}
+
+/**
  * Point d'entrée principal de l'application
  * Appelé quand le DOM est prêt
  */
 async function init() {
 
-    // Initialiser l'UI (async car charge les bases de données)
-    await initUI();
+    // Initialiser l'UI (async car charge les bases de données) ; sans profil, le message est affiché et le démarrage s'arrête
+    const uiReady = await initUI();
+    if (!uiReady) {
+        // Issue : « Réessayer » rouvre la page sans choix de profil dans l'adresse (détection, sinon sélecteur)
+        initRetryButton(reopenWithoutProfileParam);
+        return;
+    }
 
     // Charger la config par défaut depuis le XML
     const defaultConfigLoaded = await loadDefaultConfigFromXML();
 
     // US-034 : Initialiser immat par défaut selon modèle
-    updateDefaultImmatFromModel(getConfig().version);
+    applyDefaultRegistration(getConfig().version);
 
     // Initialiser le carrousel (US-029: Remplacé par mosaïque, plus besoin d'init)
     // initCarousel();
@@ -363,9 +344,6 @@ async function init() {
         console.warn('⚠️ testPayloadBuild() a été supprimé lors du refactoring');
     } else {
         // Charger automatiquement le rendu initial avec la config par défaut
-        if (defaultConfigLoaded) {
-        } else {
-        }
         loadRender();
     }
 

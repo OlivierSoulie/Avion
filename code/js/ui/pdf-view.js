@@ -8,6 +8,8 @@ import { openFullscreen } from './modal.js';
 import { downloadImage } from './download.js';
 import { showSuccessToast, showError } from './loader.js';
 import { getConfig } from '../state.js';
+import { getView } from '../profile/profile-store.js';
+import { pickHotspotData } from '../profile/profile-views.js';
 import { generatePDFMosaic } from '../api/index.js';
 
 /**
@@ -1389,7 +1391,8 @@ function createPDFViewElement(viewData, index, maxHeight, isMain) {
 export async function loadAndDisplayPDFView() {
     // Récupérer le paint scheme actuel depuis la config
     const config = getConfig();
-    const fullPaintScheme = config.paintScheme || 'Tehuano'; // Fallback sur Tehuano si non défini
+    const pdfView = getView('pdf');
+    const fullPaintScheme = config.paintScheme || pdfView.defaultPaintScheme; // Schéma par défaut du profil si non défini
 
     // Extraire le nom court du paintScheme (ex: "Tehuano_6_A-0_A-D_..." → "Tehuano")
     const paintScheme = fullPaintScheme.split('_')[0];
@@ -1398,7 +1401,7 @@ export async function loadAndDisplayPDFView() {
     console.log('🎨 Paint scheme court (pour hotspots):', paintScheme);
 
     // Charger le fichier JSON consolidé avec tous les paint schemes
-    const response = await fetch('data/pdf-hotspots.json');
+    const response = await fetch(pdfView.hotspotsFile);
     if (!response.ok) {
         throw new Error('Impossible de charger pdf-hotspots.json');
     }
@@ -1407,10 +1410,10 @@ export async function loadAndDisplayPDFView() {
     console.log('📋 Paint schemes disponibles dans JSON:', Object.keys(pdfData));
 
     // Récupérer les hotspots pour le paint scheme actuel
-    let paintSchemeData = pdfData[paintScheme];
-    if (!paintSchemeData) {
-        console.warn(`⚠️ Paint scheme "${paintScheme}" non trouvé dans pdf-hotspots.json, utilisation de Tehuano par défaut`);
-        paintSchemeData = pdfData['Tehuano']; // Fallback
+    const picked = pickHotspotData(pdfData, paintScheme, pdfView.defaultPaintScheme);
+    const paintSchemeData = picked.data;
+    if (picked.usedDefault) {
+        console.warn(`⚠️ Paint scheme "${paintScheme}" non trouvé dans ${pdfView.hotspotsFile}, utilisation de ${pdfView.defaultPaintScheme} par défaut`);
     } else {
         console.log('✅ Hotspots chargés pour:', paintScheme);
     }

@@ -1251,3 +1251,47 @@ p {
         max-width: 150px;
     }
 }
+
+/* ======================================
+   Controle de compatibilite profil et base (US-004), cree par ui/compat-panel.js
+   Replie par defaut ; deplie, la carte se superpose sans decaler la page
+   ====================================== */
+.compat-panel {
+    position: relative;
+    margin-top: var(--spacing-xs);
+    font-size: 0.8rem;
+}
+.compat-panel > summary {
+    cursor: pointer;
+    display: inline-block;
+    padding: 0 var(--spacing-sm);
+    border-radius: var(--radius-full);
+    border: 1px solid var(--color-border);
+    background: var(--color-bg);
+    color: var(--color-text);
+}
+.compat-level-ok > summary { border-color: var(--color-success); }
+.compat-level-info > summary { border-color: var(--color-info); }
+.compat-level-warning > summary { border-color: var(--color-warning); }
+.compat-level-error > summary { border-color: var(--color-error); color: var(--color-error); }
+.compat-body {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: var(--z-dropdown);
+    width: max-content;
+    max-width: min(60rem, 90vw);
+    margin-top: var(--spacing-xs);
+    padding: var(--spacing-sm) var(--spacing-md);
+    text-align: left;
+    background: var(--color-bg);
+    color: var(--color-text);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
+}
+.compat-body .compat-intro { margin: 0 0 var(--spacing-xs); color: var(--color-text-secondary); }
+.compat-body ul { margin: 0 0 var(--spacing-xs); padding-left: var(--spacing-lg); }
+.compat-section.compat-error strong { color: var(--color-error); }
+.compat-section.compat-warning strong { color: #b45309; }
+.compat-section.compat-info strong { color: var(--color-info); }

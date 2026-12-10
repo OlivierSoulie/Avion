@@ -148,7 +148,7 @@ export async function renderMosaic(imageData, viewType = 'exterior') {
 
         const img = document.createElement('img');
         img.src = url;
-        img.alt = `Vue TBM ${index + 1}`;
+        img.alt = `Vue ${index + 1}`;
         img.loading = 'lazy';
 
         // Créer une Promise qui se résout quand l'image est chargée
@@ -283,7 +283,9 @@ export async function renderConfigMosaic(imagesData) {
             const divider = document.createElement('div');
             divider.classList.add('mosaic-divider');
             if (imageData.label) {
-                divider.innerHTML = `<span>${imageData.label}</span>`;
+                const span = document.createElement('span');
+                span.textContent = imageData.label;
+                divider.replaceChildren(span);
             }
             mosaicGrid.appendChild(divider);
             continue;

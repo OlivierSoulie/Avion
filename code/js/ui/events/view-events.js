@@ -2,7 +2,7 @@
  * @fileoverview Event listeners pour les boutons de vue
  * @module ui/events/view-events
  * @version 1.0
- * @description Gère les boutons de vue (Extérieur, Intérieur, Configuration, Overview, PDF)
+ * @description Gère les boutons de vue (data-view) : une action par vue ; le nom d'avion du filigrane vient du profil
  */
 
 import { updateConfig, getConfig, setImages, setLoading } from '../../state.js';
@@ -10,6 +10,7 @@ import { fetchOverviewImages } from '../../api/rendering.js';
 import { renderOverviewMosaic } from '../mosaic.js';
 import { loadAndDisplayPDFView } from '../pdf-view.js';
 import { toggleViewControls } from '../../utils/validators.js';
+import { getLabel } from '../../profile/profile-store.js';
 import {
     showLoader,
     hideLoader,
@@ -31,204 +32,121 @@ function hidePDFViewer() {
 }
 
 /**
- * US-044: Récupère le type d'avion depuis la version
- * @param {string} version - Version du modèle (ex: "Version_TBM960")
- * @returns {string} Type d'avion ("TBM 960" ou "TBM 980")
+ * Marque le bouton de la vue comme actif, les autres non
+ * @param {string} viewName - exterior, interior, configuration, overview ou pdf
+ * @returns {void}
  */
-function getAirplaneType(version) {
-    if (version.includes('960')) {
-        return 'TBM 960';
-    } else if (version.includes('980')) {
-        return 'TBM 980';
-    }
-    return 'TBM 960'; // Fallback
+function setActiveView(viewName) {
+    document.querySelectorAll('[data-view]').forEach((button) => {
+        button.classList.toggle('active', button.dataset.view === viewName);
+    });
 }
 
 /**
- * Attache les event listeners pour les boutons de vue
+ * Vues Exterieur et Interieur : etat, controles affiches, rendu
+ * @param {string} viewName - exterior ou interior
+ * @returns {Promise<void>}
+ */
+async function showStandardView(viewName) {
+    hidePDFViewer();
+    setActiveView(viewName);
+    updateConfig('viewType', viewName);
+    toggleViewControls(viewName);
+    window.triggerRender();
+}
+
+/**
+ * US-042 : vue Configuration (aucun controle ; regeneration forcee pour avoir les vignettes a jour, US-049)
+ * @returns {Promise<void>}
+ */
+async function showConfigurationView() {
+    hidePDFViewer();
+    setActiveView('configuration');
+    updateConfig('viewType', 'configuration');
+    toggleViewControls('configuration');
+    window.lastConfigHash = null;
+    setImages([]);
+    window.triggerRender();
+}
+
+/**
+ * US-044 : vue Overview ; le filigrane (nom d'avion) vient de labels.airplaneName du profil
+ * @returns {Promise<void>}
+ */
+async function showOverviewView() {
+    try {
+        hidePDFViewer();
+        setActiveView('overview');
+        toggleViewControls('overview');
+        showLoader('Génération vue Overview...');
+        disableControls();
+        setLoading(true);
+
+        const config = getConfig();
+        const { imageA, imagesSecondary } = await fetchOverviewImages(config);
+        const airplaneName = getLabel('airplaneName', config.version) || '';
+
+        hideLoader();
+        enableControls();
+        setLoading(false);
+
+        renderOverviewMosaic(imageA, imagesSecondary, airplaneName);
+        showSuccessToast('Vue Overview générée avec succès !');
+    } catch (error) {
+        console.error('Erreur génération vue Overview:', error);
+        hideLoader();
+        enableControls();
+        setLoading(false);
+        showPlaceholder('Erreur lors de la génération de la vue Overview');
+        showError('Erreur génération vue Overview: ' + error.message);
+    }
+}
+
+/**
+ * Vue PDF avec points chauds (controles exterieurs affichés pour modifier les couleurs)
+ * @returns {Promise<void>}
+ */
+async function showPdfView() {
+    try {
+        setActiveView('pdf');
+        updateConfig('viewType', 'pdf');
+        toggleViewControls('pdf');
+        showLoader('Génération vue PDF avec hotspots...');
+        disableControls();
+        setLoading(true);
+
+        await loadAndDisplayPDFView();
+
+        hideLoader();
+        enableControls();
+        setLoading(false);
+        showSuccessToast('Vue PDF générée avec succès !');
+    } catch (error) {
+        console.error('Erreur génération vue PDF:', error);
+        hideLoader();
+        enableControls();
+        setLoading(false);
+        // Placeholder seulement (pas de popup)
+        showPlaceholder('Erreur lors de la génération de la vue PDF. Voir console pour détails.');
+    }
+}
+
+/** Action de chaque bouton de vue (jeu ferme de cinq vues, ADR-001 section 2.10) */
+const VIEW_ACTIONS = {
+    exterior: () => showStandardView('exterior'),
+    interior: () => showStandardView('interior'),
+    configuration: showConfigurationView,
+    overview: showOverviewView,
+    pdf: showPdfView
+};
+
+/**
+ * Attache un ecouteur a chaque bouton de vue (attribut data-view)
  * @returns {void}
  */
 export function attachViewEvents() {
-    const btnViewExterior = document.getElementById('btnViewExterior');
-    const btnViewInterior = document.getElementById('btnViewInterior');
-    const btnViewConfiguration = document.getElementById('btnViewConfiguration');
-    const btnViewOverview = document.getElementById('btnViewOverview');
-    const btnViewPDF = document.getElementById('btnViewPDF');
-
-    if (btnViewExterior && btnViewInterior) {
-        btnViewExterior.addEventListener('click', () => {
-            // Masquer le viewer PDF si actif
-            hidePDFViewer();
-
-            // Mettre à jour l'UI
-            btnViewExterior.classList.add('active');
-            btnViewInterior.classList.remove('active');
-            if (btnViewConfiguration) btnViewConfiguration.classList.remove('active');
-            if (btnViewOverview) btnViewOverview.classList.remove('active');
-            if (btnViewPDF) btnViewPDF.classList.remove('active');
-
-            // Mettre à jour le state
-            updateConfig('viewType', 'exterior');
-
-            // US-028 : Affichage conditionnel des contrôles
-            toggleViewControls('exterior');
-
-            // Déclencher le rendu
-            window.triggerRender();
-        });
-
-        btnViewInterior.addEventListener('click', () => {
-            // Masquer le viewer PDF si actif
-            hidePDFViewer();
-
-            // Mettre à jour l'UI
-            btnViewInterior.classList.add('active');
-            btnViewExterior.classList.remove('active');
-            if (btnViewConfiguration) btnViewConfiguration.classList.remove('active');
-            if (btnViewOverview) btnViewOverview.classList.remove('active');
-            if (btnViewPDF) btnViewPDF.classList.remove('active');
-
-            // Mettre à jour le state
-            updateConfig('viewType', 'interior');
-
-            // US-028 : Affichage conditionnel des contrôles
-            toggleViewControls('interior');
-
-            // Déclencher le rendu
-            window.triggerRender();
-        });
-    }
-
-    // US-042: Bouton vue Configuration
-    if (btnViewConfiguration) {
-        btnViewConfiguration.addEventListener('click', () => {
-            // Masquer le viewer PDF si actif
-            hidePDFViewer();
-
-            // Mettre à jour l'UI
-            btnViewConfiguration.classList.add('active');
-            if (btnViewExterior) btnViewExterior.classList.remove('active');
-            if (btnViewInterior) btnViewInterior.classList.remove('active');
-            if (btnViewOverview) btnViewOverview.classList.remove('active');
-            if (btnViewPDF) btnViewPDF.classList.remove('active');
-
-            // Mettre à jour le state
-            updateConfig('viewType', 'configuration');
-
-            // Masquer tous les contrôles (pas de personnalisation en vue Configuration)
-            toggleViewControls('configuration');
-
-            // US-049: Forcer la regénération pour avoir les vignettes à jour
-            window.lastConfigHash = null;
-            setImages([]); // Vider les images du state pour forcer la regénération
-
-            // Déclencher le rendu
-            window.triggerRender();
-        });
-    }
-
-    // US-044: Bouton vue Overview
-    if (btnViewOverview) {
-        btnViewOverview.addEventListener('click', async () => {
-            try {
-                // Masquer le viewer PDF si actif
-                hidePDFViewer();
-
-                // Mettre à jour l'UI
-                btnViewOverview.classList.add('active');
-                if (btnViewExterior) btnViewExterior.classList.remove('active');
-                if (btnViewInterior) btnViewInterior.classList.remove('active');
-                if (btnViewConfiguration) btnViewConfiguration.classList.remove('active');
-                if (btnViewPDF) btnViewPDF.classList.remove('active');
-
-
-                // Masquer tous les contrôles (pas de personnalisation en vue Overview)
-                toggleViewControls('overview');
-
-                // Afficher le loader
-                showLoader('Génération vue Overview...');
-                disableControls();
-                setLoading(true);
-
-                // Récupérer la config actuelle
-                const config = getConfig();
-
-                // Appeler l'API pour récupérer les images Overview
-                const { imageA, imagesSecondary } = await fetchOverviewImages(config);
-
-                // Récupérer le type d'avion depuis la version du dropdown
-                const airplaneType = getAirplaneType(config.version);
-
-                // Masquer loader
-                hideLoader();
-                enableControls();
-                setLoading(false);
-
-                // Afficher la mosaïque Overview
-                renderOverviewMosaic(imageA, imagesSecondary, airplaneType);
-
-                // Afficher message de succès
-                showSuccessToast('Vue Overview générée avec succès !');
-
-            } catch (error) {
-                console.error('Erreur génération vue Overview:', error);
-
-                // Masquer loader
-                hideLoader();
-                enableControls();
-                setLoading(false);
-
-                // Afficher erreur
-                showPlaceholder('Erreur lors de la génération de la vue Overview');
-                showError('Erreur génération vue Overview: ' + error.message);
-            }
-        });
-    }
-
-    // Vue PDF avec hotspots
-    if (btnViewPDF) {
-        btnViewPDF.addEventListener('click', async () => {
-            try {
-                // Mettre à jour l'UI
-                btnViewPDF.classList.add('active');
-                if (btnViewExterior) btnViewExterior.classList.remove('active');
-                if (btnViewInterior) btnViewInterior.classList.remove('active');
-                if (btnViewConfiguration) btnViewConfiguration.classList.remove('active');
-                if (btnViewOverview) btnViewOverview.classList.remove('active');
-
-                // Mettre à jour le state
-                updateConfig('viewType', 'pdf');
-
-                // Afficher les contrôles extérieurs (couleurs)
-                toggleViewControls('pdf');
-
-                // Afficher le loader
-                showLoader('Génération vue PDF avec hotspots...');
-                disableControls();
-                setLoading(true);
-
-                // Générer et afficher la vue PDF
-                await loadAndDisplayPDFView();
-
-                // Masquer loader
-                hideLoader();
-                enableControls();
-                setLoading(false);
-
-                // Afficher message de succès
-                showSuccessToast('Vue PDF générée avec succès !');
-
-            } catch (error) {
-                console.error('❌ Erreur génération vue PDF:', error);
-
-                // Masquer loader
-                hideLoader();
-                enableControls();
-                setLoading(false);
-
-                // Afficher placeholder seulement (pas de popup)
-                showPlaceholder('Erreur lors de la génération de la vue PDF. Voir console pour détails.');
-            }
-        });
-    }
+    document.querySelectorAll('[data-view]').forEach((button) => {
+        const action = VIEW_ACTIONS[button.dataset.view];
+        if (action) button.addEventListener('click', action);
+    });
 }

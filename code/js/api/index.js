@@ -18,6 +18,7 @@ export {
     extractParameterOptions,
     getExteriorOptionsFromXML,
     getInteriorOptionsFromXML,
+    readPresetOptions,
     getInteriorPrestigeConfig,
     findPrestigeFromInteriorConfig,
     getDefaultConfig,

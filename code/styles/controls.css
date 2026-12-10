@@ -151,3 +151,32 @@
 .search-input + .form-control {
     margin-top: var(--spacing-xs);
 }
+
+/* ========================================
+   5. Selecteur de profil et ligne du profil actif (ADR-001 section 2.2)
+   ======================================== */
+
+.profile-info {
+    margin-left: var(--spacing-sm);
+    font-weight: 600;
+}
+
+.profile-selector {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.5);
+}
+
+.profile-selector-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    min-width: 280px;
+    padding: var(--spacing-lg, 24px);
+    border-radius: 8px;
+    background: #fff;
+}

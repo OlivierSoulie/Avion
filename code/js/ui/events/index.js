@@ -1,75 +1,39 @@
 /**
  * @fileoverview Point d'entrée du module Events
  * @module ui/events
- * @version 1.0
- * @description Module Events refactorisé - Gestion centralisée de tous les event listeners
+ * @version 2.0
+ * @description Gestion centralisée des event listeners
  *
- * Architecture (7 modules spécialisés selon domaine fonctionnel) :
+ * Architecture :
  * - database-events.js  : Dropdown base de données (US-019, US-039)
- * - config-events.js    : Dropdowns configuration (version, paintScheme, prestige, decor, spinner)
- * - immat-events.js     : Type police, style, immatriculation (US-004, US-005)
- * - view-events.js      : Boutons de vue (Ext/Int/Config/Overview/PDF)
- * - interior-events.js  : Actions intérieures (SunGlass, Tablet, MoodLights, Doors, Dropdowns)
- * - color-events.js     : Zones de couleurs + recherche par tags (US-033)
+ * - view-events.js      : Boutons de vue (data-view : Ext/Int/Config/Overview/PDF)
  * - misc-events.js      : Fonctionnalités diverses (Download JSON - US-021)
+ * - ../controls/control-events.js : contrôles générés depuis le profil (select, bascule, radio, zones, réglage
+ *   d'ambiance, immatriculation) par délégation, un gestionnaire par widget
  */
 
-// ======================================
-// Imports
-// ======================================
-
 import { attachDatabaseEvents } from './database-events.js';
-import { attachConfigEvents } from './config-events.js';
-import { attachImmatEvents } from './immat-events.js';
 import { attachViewEvents } from './view-events.js';
-import { attachInteriorEvents } from './interior-events.js';
-import { attachColorEvents } from './color-events.js';
 import { attachMiscEvents } from './misc-events.js';
-
-// ======================================
-// Fonction orchestratrice
-// ======================================
+import { attachControlEvents } from '../controls/control-events.js';
 
 /**
  * Attache tous les event listeners de l'application
- * Orchestre l'appel de tous les modules events spécialisés
  * @returns {void}
  */
 export function attachEventListeners() {
     attachDatabaseEvents();  // Dropdown base de données
-    attachConfigEvents();     // Dropdowns configuration
-    attachImmatEvents();      // Immatriculation
-    attachViewEvents();       // Boutons de vue
-    attachInteriorEvents();   // Actions intérieures
-    attachColorEvents();      // Zones de couleurs
-    attachMiscEvents();       // Fonctionnalités diverses
+    attachControlEvents();   // Contrôles générés depuis le profil
+    attachViewEvents();      // Boutons de vue
+    attachMiscEvents();      // Fonctionnalités diverses
 }
 
-// ======================================
-// Re-exports publics (pour flexibilité)
-// ======================================
-
-export {
-    attachDatabaseEvents,
-    attachConfigEvents,
-    attachImmatEvents,
-    attachViewEvents,
-    attachInteriorEvents,
-    attachColorEvents,
-    attachMiscEvents
-};
-
-// ======================================
-// Export par défaut
-// ======================================
+export { attachDatabaseEvents, attachViewEvents, attachMiscEvents, attachControlEvents };
 
 export default {
     attachEventListeners,
     attachDatabaseEvents,
-    attachConfigEvents,
-    attachImmatEvents,
     attachViewEvents,
-    attachInteriorEvents,
-    attachColorEvents,
-    attachMiscEvents
+    attachMiscEvents,
+    attachControlEvents
 };

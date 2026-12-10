@@ -1,728 +1,433 @@
 /**
- * Database Analyzer - Analyse automatique de la structure XML des bases de données
+ * Database Analyzer : analyse générique du XML d'une base (ADR-001, section 2.13).
  *
- * Ce module analyse le XML d'une base de données et extrait toutes les métadonnées :
- * - Features disponibles (Overview, Configuration, Tablet, etc.)
- * - Camera groups et leurs patterns
- * - Parameters avec toutes leurs options
- * - Configuration bookmarks
+ * L'outil décrit ce que la base contient, par sa structure, sans connaître aucun nom
+ * (ni paramètre, ni groupe, ni caméra, ni signet, ni schéma) et sans profil.
+ * Il sert aussi à décrire une base inconnue (rapport d'analyse du lot 2).
+ *
+ * Structure renvoyée :
+ *   { id, name, analyzedAt, summary, cameraGroups, parameters, bookmarkGroups,
+ *     products, defaultConfiguration }
+ *
+ * Les fonctions de calcul (describeValueShape, groupBookmarks, findSharedOptionSets,
+ * parseConfigurationParts) sont pures : elles reçoivent des listes déjà extraites.
+ * Seules les fonctions d'extraction (extract*) lisent le document XML.
  *
  * Utilisation :
  *   import { analyzeDatabaseStructure } from './api/database-analyzer.js';
- *   const schema = await analyzeDatabaseStructure(databaseId);
+ *   const structure = await analyzeDatabaseStructure(databaseId);
  */
 
-import { getDatabaseXML } from './xml-parser.js';
+const SEGMENT_SEPARATOR = '_';
+const NUMERIC_SEGMENT = /^-?\d+(\.\d+)?$/;
+const MAX_ALTERNATIVES = 3;
+const MIN_FIRST_SEGMENT_FAMILY = 3;
+const MIN_SHAPE_FAMILY = 2;
+const OTHER_GROUP_PATTERN = 'Divers';
+
+// ======================================
+// Fonctions pures
+// ======================================
 
 /**
- * Détecte si une base de données est POC (V0.1) ou Production (V0.2+)
- * @param {XMLDocument} xmlDoc - Document XML de la base
- * @returns {Object} { databaseType: "POC"|"Production", isPOC: boolean }
+ * Indique si un segment est numérique (entier ou décimal, signe admis)
+ * @param {string} segment
+ * @returns {boolean}
  */
-function detectDatabaseType(xmlDoc) {
-    const parameters = xmlDoc.querySelectorAll('Parameter');
-    const paramNames = new Set();
+function isNumericSegment(segment) {
+    return NUMERIC_SEGMENT.test(segment);
+}
 
-    parameters.forEach(p => {
-        const label = p.getAttribute('label');
-        if (label) paramNames.add(label);
+/**
+ * Décrit une position (un segment) commune à tous les libellés
+ * @param {string[]} segments - Valeurs prises par la position, une par libellé
+ * @returns {string} littéral commun, {n}, {A|B} ou {texte}
+ */
+function describeSegmentPosition(segments) {
+    const distinct = [...new Set(segments)];
+    if (distinct.length === 1) return distinct[0];
+    if (segments.every(isNumericSegment)) return '{n}';
+    if (distinct.length <= MAX_ALTERNATIVES && distinct.length < segments.length) {
+        return `{${distinct.join('|')}}`;
+    }
+    return '{texte}';
+}
+
+/**
+ * Calcule la forme de valeur d'une liste de libellés (découpés sur « _ »)
+ * @param {string[]} labels - Libellés des options d'un paramètre
+ * @returns {{shape: string|null, minSegments: number, maxSegments: number}}
+ */
+export function describeValueShape(labels) {
+    try {
+        if (!Array.isArray(labels) || labels.length === 0) {
+            return { shape: null, minSegments: 0, maxSegments: 0 };
+        }
+        const split = labels.map(label => String(label).split(SEGMENT_SEPARATOR));
+        const counts = split.map(segments => segments.length);
+        const minSegments = Math.min(...counts);
+        const maxSegments = Math.max(...counts);
+        if (minSegments !== maxSegments) {
+            return { shape: '{texte}', minSegments, maxSegments };
+        }
+        const positions = split[0].map((_, index) => describeSegmentPosition(split.map(s => s[index])));
+        return { shape: positions.join(SEGMENT_SEPARATOR), minSegments, maxSegments };
+    } catch (error) {
+        console.error('[ERROR] describeValueShape:', error.message);
+        return { shape: null, minSegments: 0, maxSegments: 0 };
+    }
+}
+
+/**
+ * Découpe la valeur d'une configuration « Paramètre.Valeur/Paramètre.Valeur »
+ * @param {string|null} value
+ * @returns {{parameter: string, value: string|null}[]}
+ */
+export function parseConfigurationParts(value) {
+    try {
+        if (typeof value !== 'string' || value === '') return [];
+        return value.split('/').filter(part => part !== '').map(part => {
+            const dot = part.indexOf('.');
+            if (dot === -1) return { parameter: part, value: null };
+            return { parameter: part.slice(0, dot), value: part.slice(dot + 1) };
+        });
+    } catch (error) {
+        console.error('[ERROR] parseConfigurationParts:', error.message);
+        return [];
+    }
+}
+
+/**
+ * Clé d'un jeu d'options : libellés triés (les symboles portent le nom du paramètre)
+ * @param {{label: string}[]} options
+ * @returns {string}
+ */
+function optionSetKey(options) {
+    return JSON.stringify(options.map(option => option.label).sort());
+}
+
+/**
+ * Pour chaque paramètre, liste les autres paramètres au jeu d'options identique
+ * @param {{label: string, options: {label: string}[]}[]} parameters
+ * @returns {Object<string, string[]>} libellé du paramètre vers la liste (vide si aucun)
+ */
+export function findSharedOptionSets(parameters) {
+    try {
+        const result = {};
+        const byKey = new Map();
+        const list = Array.isArray(parameters) ? parameters : [];
+        list.forEach(param => {
+            result[param.label] = [];
+            if (!param.options || param.options.length === 0) return;
+            const key = optionSetKey(param.options);
+            if (!byKey.has(key)) byKey.set(key, []);
+            byKey.get(key).push(param.label);
+        });
+        byKey.forEach(labels => {
+            labels.forEach(label => {
+                result[label] = labels.filter(other => other !== label);
+            });
+        });
+        return result;
+    } catch (error) {
+        console.error('[ERROR] findSharedOptionSets:', error.message);
+        return {};
+    }
+}
+
+/**
+ * Forme d'un signet : premier segment remplacé par {nom}, segments numériques par {n}
+ * @param {string[]} segments
+ * @returns {string}
+ */
+function bookmarkShape(segments) {
+    return segments.map((segment, index) => {
+        if (index === 0) return '{nom}';
+        return isNumericSegment(segment) ? '{n}' : segment;
+    }).join(SEGMENT_SEPARATOR);
+}
+
+/**
+ * Plus long préfixe commun, par segments, en laissant au moins un segment libre
+ * @param {string[][]} segmentLists
+ * @returns {string[]}
+ */
+function commonSegmentPrefix(segmentLists) {
+    const limit = Math.min(...segmentLists.map(s => s.length)) - 1;
+    const prefix = [];
+    for (let i = 0; i < limit; i++) {
+        const candidate = segmentLists[0][i];
+        if (!segmentLists.every(s => s[i] === candidate)) break;
+        prefix.push(candidate);
+    }
+    return prefix;
+}
+
+/**
+ * Paramètres fixés par tous les signets d'un groupe (dans l'ordre du premier signet)
+ * @param {{label: string, value: string}[]} bookmarks
+ * @returns {string[]}
+ */
+function parametersFixedByAll(bookmarks) {
+    const lists = bookmarks.map(b => parseConfigurationParts(b.value).map(p => p.parameter));
+    if (lists.length === 0) return [];
+    return lists[0].filter(name => lists.every(list => list.includes(name)));
+}
+
+/**
+ * Construit la description d'un groupe de signets
+ * @param {string} pattern
+ * @param {{label: string, value: string}[]} bookmarks
+ * @returns {{pattern: string, count: number, labels: string[], parameters: string[]}}
+ */
+function buildBookmarkGroup(pattern, bookmarks) {
+    return {
+        pattern,
+        count: bookmarks.length,
+        labels: bookmarks.map(b => b.label),
+        parameters: parametersFixedByAll(bookmarks)
+    };
+}
+
+/**
+ * Répartit des éléments par clé, dans l'ordre d'apparition
+ * @param {Object[]} items
+ * @param {function(Object): string} keyOf
+ * @returns {Map<string, Object[]>}
+ */
+function bucketBy(items, keyOf) {
+    const buckets = new Map();
+    items.forEach(item => {
+        const key = keyOf(item);
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(item);
     });
+    return buckets;
+}
 
-    // Règle de détection : Si "POC Decor" existe, c'est une base POC (V0.1)
-    // Sinon, c'est une base Production (V0.2+)
-    const isPOC = paramNames.has('POC Decor');
-    const databaseType = isPOC ? 'POC' : 'Production';
+/**
+ * Passe 1 : signets de même premier segment (famille d'au moins trois signets)
+ * @param {{bookmark: Object, segments: string[]}[]} entries
+ * @returns {{groups: Object[], rest: Object[]}}
+ */
+function groupByFirstSegment(entries) {
+    const groups = [];
+    const rest = [];
+    bucketBy(entries, e => e.segments[0]).forEach(family => {
+        if (family.length < MIN_FIRST_SEGMENT_FAMILY) {
+            rest.push(...family);
+            return;
+        }
+        const prefix = commonSegmentPrefix(family.map(e => e.segments));
+        const pattern = `${prefix.join(SEGMENT_SEPARATOR)}${SEGMENT_SEPARATOR}{nom}`;
+        groups.push(buildBookmarkGroup(pattern, family.map(e => e.bookmark)));
+    });
+    return { groups, rest };
+}
 
-    return { databaseType, isPOC };
+/**
+ * Passe 2 : signets de même forme (au moins deux signets)
+ * @param {{bookmark: Object, segments: string[]}[]} entries
+ * @returns {{groups: Object[], rest: Object[]}}
+ */
+function groupByShape(entries) {
+    const groups = [];
+    const rest = [];
+    bucketBy(entries, e => bookmarkShape(e.segments)).forEach((family, shape) => {
+        if (family.length < MIN_SHAPE_FAMILY) {
+            rest.push(...family);
+            return;
+        }
+        groups.push(buildBookmarkGroup(shape, family.map(e => e.bookmark)));
+    });
+    return { groups, rest };
+}
+
+/**
+ * Regroupe les signets en trois passes : premier segment commun, forme commune, Divers
+ * @param {{label: string, value: string}[]} bookmarks
+ * @returns {{pattern: string, count: number, labels: string[], parameters: string[]}[]}
+ */
+export function groupBookmarks(bookmarks) {
+    try {
+        const list = Array.isArray(bookmarks) ? bookmarks : [];
+        const entries = list.map(bookmark => ({
+            bookmark,
+            segments: bookmark.label.split(SEGMENT_SEPARATOR)
+        }));
+        // Un libellé d'un seul segment n'a ni préfixe ni forme à partager : Divers.
+        const multi = entries.filter(e => e.segments.length > 1);
+        const single = entries.filter(e => e.segments.length === 1);
+        const first = groupByFirstSegment(multi);
+        const second = groupByShape(first.rest);
+        const groups = [...first.groups, ...second.groups];
+        const others = [...second.rest, ...single];
+        if (others.length > 0) {
+            groups.push(buildBookmarkGroup(OTHER_GROUP_PATTERN, others.map(e => e.bookmark)));
+        }
+        return groups;
+    } catch (error) {
+        console.error('[ERROR] groupBookmarks:', error.message);
+        return [];
+    }
+}
+
+// ======================================
+// Extraction du XML
+// ======================================
+
+/**
+ * Lit les groupes de caméras, dans l'ordre du XML
+ * @param {Document} xmlDoc
+ * @returns {{id: string, name: string, cameraCount: number, cameras: {name: string, id: string}[]}[]}
+ */
+export function extractCameraGroups(xmlDoc) {
+    const result = [];
+    xmlDoc.querySelectorAll('Group').forEach(group => {
+        const cameras = [];
+        group.querySelectorAll('Camera').forEach(cam => {
+            cameras.push({ name: cam.getAttribute('name'), id: cam.getAttribute('id') });
+        });
+        result.push({
+            id: group.getAttribute('id'),
+            name: group.getAttribute('name'),
+            cameraCount: cameras.length,
+            cameras
+        });
+    });
+    return result;
+}
+
+/**
+ * Lit les paramètres et leurs options, dans l'ordre du XML
+ * @param {Document} xmlDoc
+ * @returns {{label: string, options: {label: string, symbol: string}[]}[]}
+ */
+export function extractParameters(xmlDoc) {
+    const result = [];
+    xmlDoc.querySelectorAll('Parameter').forEach(param => {
+        const options = [];
+        param.querySelectorAll('Value').forEach(val => {
+            options.push({ label: val.getAttribute('label'), symbol: val.getAttribute('symbol') });
+        });
+        result.push({ label: param.getAttribute('label'), options });
+    });
+    return result;
+}
+
+/**
+ * Lit les signets de configuration
+ * @param {Document} xmlDoc
+ * @returns {{label: string, value: string}[]}
+ */
+export function extractBookmarks(xmlDoc) {
+    const result = [];
+    xmlDoc.querySelectorAll('ConfigurationBookmark').forEach(b => {
+        result.push({ label: b.getAttribute('label'), value: b.getAttribute('value') || '' });
+    });
+    return result;
+}
+
+/**
+ * Lit les produits (libellé, identifiant)
+ * @param {Document} xmlDoc
+ * @returns {{label: string, id: string}[]}
+ */
+export function extractProducts(xmlDoc) {
+    const result = [];
+    xmlDoc.querySelectorAll('Product').forEach(p => {
+        result.push({ label: p.getAttribute('label'), id: p.getAttribute('id') });
+    });
+    return result;
+}
+
+/**
+ * Lit la valeur de la configuration par défaut (élément <Default>)
+ * @param {Document} xmlDoc
+ * @returns {string}
+ */
+export function extractDefaultValue(xmlDoc) {
+    const def = xmlDoc.querySelector('Default');
+    return def ? (def.getAttribute('value') || '') : '';
+}
+
+// ======================================
+// Assemblage
+// ======================================
+
+/**
+ * Complète les paramètres : forme de valeur et paramètres au même jeu d'options
+ * @param {{label: string, options: Object[]}[]} rawParameters
+ * @returns {Object[]}
+ */
+function buildParameters(rawParameters) {
+    const shared = findSharedOptionSets(rawParameters);
+    return rawParameters.map(param => ({
+        label: param.label,
+        optionCount: param.options.length,
+        options: param.options,
+        valueShape: describeValueShape(param.options.map(o => o.label)),
+        sharedWith: shared[param.label] || []
+    }));
+}
+
+/**
+ * Chiffres du résumé
+ * @param {Object} parts - cameraGroups, parameters, bookmarks, products
+ * @returns {Object}
+ */
+function buildSummary({ cameraGroups, parameters, bookmarks, products }) {
+    return {
+        groupCount: cameraGroups.length,
+        cameraCount: cameraGroups.reduce((total, g) => total + g.cameraCount, 0),
+        parameterCount: parameters.length,
+        bookmarkCount: bookmarks.length,
+        productCount: products.length
+    };
+}
+
+/**
+ * Analyse un document XML de base déjà chargé
+ * `name` : attribut `name` de la racine du XML, instable, affichage seul (ne jamais identifier la base ni nommer un fichier)
+ * @param {Document} xmlDoc
+ * @param {string} databaseId
+ * @returns {Object} Structure de la section 2.13
+ */
+export function analyzeXmlDocument(xmlDoc, databaseId) {
+    const cameraGroups = extractCameraGroups(xmlDoc);
+    const parameters = buildParameters(extractParameters(xmlDoc));
+    const bookmarks = extractBookmarks(xmlDoc);
+    const products = extractProducts(xmlDoc);
+    const root = xmlDoc.documentElement;
+    return {
+        id: databaseId,
+        name: root ? root.getAttribute('name') : null,
+        analyzedAt: new Date().toISOString(),
+        summary: buildSummary({ cameraGroups, parameters, bookmarks, products }),
+        cameraGroups,
+        parameters,
+        bookmarkGroups: groupBookmarks(bookmarks),
+        products,
+        defaultConfiguration: parseConfigurationParts(extractDefaultValue(xmlDoc))
+    };
 }
 
 /**
  * Analyse complète de la structure d'une base de données
  * @param {string} databaseId - ID de la base à analyser
- * @returns {Promise<Object>} Schéma complet de la base
+ * @returns {Promise<Object>} Structure de la base
  */
 export async function analyzeDatabaseStructure(databaseId) {
-
-    const xmlDoc = await getDatabaseXML(databaseId);
-
-    // Détecter si c'est une base POC ou Production
-    const { databaseType, isPOC } = detectDatabaseType(xmlDoc);
-
-    const structure = {
-        id: databaseId,
-        analyzedAt: new Date().toISOString(),
-        databaseType,        // "POC" ou "Production"
-        isPOC,               // boolean
-        features: analyzeFeatures(xmlDoc),
-        cameraGroups: analyzeCameraGroups(xmlDoc),
-        parameters: analyzeParameters(xmlDoc),
-        configurationBookmarks: analyzeConfigurationBookmarks(xmlDoc),
-        bookmarkPatterns: analyzeBookmarkPatterns(analyzeConfigurationBookmarks(xmlDoc)),
-        prestigeOptions: analyzePrestigeOptions(xmlDoc)
-    };
-
-    return structure;
-}
-
-/**
- * Analyse les features disponibles dans la base
- */
-function analyzeFeatures(xmlDoc) {
-    const groups = xmlDoc.querySelectorAll('Group');
-    const parameters = xmlDoc.querySelectorAll('Parameter');
-    const bookmarks = xmlDoc.querySelectorAll('ConfigurationBookmark');
-
-    // Collecter noms de groups et parameters
-    const groupNames = new Set();
-    groups.forEach(g => {
-        const name = g.getAttribute('name');
-        if (name) groupNames.add(name);
-    });
-
-    const paramNames = new Set();
-    parameters.forEach(p => {
-        const label = p.getAttribute('label');
-        if (label) paramNames.add(label);
-    });
-
-    const bookmarkLabels = [];
-    bookmarks.forEach(b => {
-        const label = b.getAttribute('label');
-        if (label) bookmarkLabels.push(label);
-    });
-
-    // Helper pour détecter si un groupe de caméras existe (avec variantes)
-    const hasGroup = (patterns) => {
-        return patterns.some(pattern => {
-            // Si c'est un pattern avec wildcard, vérifier si un groupe commence par ce pattern
-            if (pattern.includes('*')) {
-                const prefix = pattern.replace('*', '');
-                return Array.from(groupNames).some(g => g.startsWith(prefix));
-            }
-            // Sinon, vérification exacte
-            return groupNames.has(pattern);
-        });
-    };
-
-    // Helper pour détecter si un paramètre existe (avec variantes)
-    const hasParam = (variants) => variants.some(v => paramNames.has(v));
-
-    return {
-        // FEATURES = Fonctionnalités du configurateur
-        // Vues (communes POC et Production)
-        hasExterior: hasGroup(['Exterieur*', 'Exterieur']),
-        hasInterior: hasGroup(['Interieur']),
-        hasConfiguration: hasGroup(['Configuration']),
-        hasOverview: hasGroup(['Overview']),
-
-        // ========================================
-        // PRODUCTION FEATURES (V0.2+)
-        // ========================================
-        production: {
-            hasDecor: paramNames.has('Decor'),
-            hasDoorPilot: paramNames.has('Door_pilot'),
-            hasDoorPassenger: paramNames.has('Door_passenger'),
-            hasSunGlass: paramNames.has('SunGlass'),
-            hasTablet: paramNames.has('Tablet'),
-            hasLightingCeiling: paramNames.has('Lighting_Ceiling') || paramNames.has('Lighting_ceiling'),
-            hasMoodLights: paramNames.has('Lighting_mood') || paramNames.has('Mood_Lights') || paramNames.has('MoodLights'),
-            hasLogoTBM: paramNames.has('Exterior_Logo_TBM'),  // US-051
-            hasLogo9xx: paramNames.has('Exterior_Logo_9xx'),  // US-051
-
-            // Variantes de nommage (pour gérer les différences mineures entre V0.2, V0.3, V0.4)
-            lightingCeilingNaming: paramNames.has('Lighting_ceiling') ? 'Lighting_ceiling' : 'Lighting_Ceiling',
-            moodLightsNaming: paramNames.has('Lighting_mood') ? 'Lighting_mood' :
-                             paramNames.has('Mood_Lights') ? 'Mood_Lights' : 'MoodLights'
-        },
-
-        // ========================================
-        // POC FEATURES (V0.1 - NON SUPPORTÉES)
-        // ========================================
-        // ⚠️ RÈGLE IMPORTANTE : Tous les paramètres préfixés "POC" ne doivent PAS être implémentés
-        // Ces paramètres sont des versions de test/POC et ne sont pas destinés à la production
-        // Le configurateur ne supporte QUE les bases Production (V0.2+)
-        poc: {
-            hasPOCDecor: paramNames.has('POC Decor'),
-            hasPOCDoorPilot: paramNames.has('POC Door pilot'),
-            hasPOCDoorPassenger: paramNames.has('POC Door passenger'),
-            hasPOCSunGlass: paramNames.has('POC Sun glass'),
-            hasPOCLightingCeiling: paramNames.has('POC Lighting ceiling'),
-            hasPOCLightingMood: paramNames.has('POC Lighting mood 960'),
-            hasPOCLeather: paramNames.has('POC Leather'),
-            hasPOCStickers: paramNames.has('POC Stickers'),
-            hasPOCStorageLeft: paramNames.has('POC Storage left'),
-            hasPOCStorageRight: paramNames.has('POC Storage right')
-        }
-    };
-}
-
-/**
- * Analyse les camera groups et détecte leurs patterns
- */
-function analyzeCameraGroups(xmlDoc) {
-    const groups = xmlDoc.querySelectorAll('Group');
-
-    const groupsByType = {
-        exterior: { available: false, pattern: null, groups: [] },
-        interior: { available: false, pattern: null, groups: [] },
-        configuration: { available: false, pattern: null, groups: [] },
-        overview: { available: false, pattern: null, groups: [] }
-    };
-
-    groups.forEach(group => {
-        const name = group.getAttribute('name');
-        const id = group.getAttribute('id');
-        const cameras = group.querySelectorAll('Camera');
-        const cameraCount = cameras.length;
-
-        if (!name) return;
-
-        // Extraire les noms et IDs des caméras
-        const camerasList = [];
-        cameras.forEach(cam => {
-            const camName = cam.getAttribute('name');
-            const camId = cam.getAttribute('id');
-            if (camName) {
-                camerasList.push({ name: camName, id: camId || 'N/A' });
-            }
-        });
-
-        const groupData = { name, id, cameraCount, cameras: camerasList };
-
-        if (name.startsWith('Exterieur')) {
-            groupsByType.exterior.available = true;
-            groupsByType.exterior.groups.push(groupData);
-
-            // Détecter pattern
-            if (name.includes('Decor')) {
-                groupsByType.exterior.pattern = 'Exterieur_Decor{name}';
-            } else {
-                groupsByType.exterior.pattern = 'Exterieur';
-            }
-        } else if (name.startsWith('Interieur')) {
-            groupsByType.interior.available = true;
-            groupsByType.interior.groups.push(groupData);
-            groupsByType.interior.pattern = 'Interieur';
-        } else if (name === 'Configuration') {
-            groupsByType.configuration.available = true;
-            groupsByType.configuration.groups.push(groupData);
-            groupsByType.configuration.pattern = 'Configuration';
-        } else if (name === 'Overview') {
-            groupsByType.overview.available = true;
-            groupsByType.overview.groups.push(groupData);
-            groupsByType.overview.pattern = 'Overview';
-        }
-    });
-
-    return groupsByType;
-}
-
-/**
- * Analyse tous les parameters avec leurs options
- */
-function analyzeParameters(xmlDoc) {
-    const parameters = xmlDoc.querySelectorAll('Parameter');
-    const paramList = {};
-
-    parameters.forEach(param => {
-        const label = param.getAttribute('label');
-        if (!label) return;
-
-        // Extraire les options (Value elements)
-        const options = [];
-        const valueElements = param.querySelectorAll('Value');
-
-        valueElements.forEach(val => {
-            const optLabel = val.getAttribute('label');
-            const optSymbol = val.getAttribute('symbol');
-
-            if (optLabel && optSymbol) {
-                options.push({
-                    label: optLabel,
-                    value: optSymbol
-                });
-            }
-        });
-
-        const patternInfo = options.length > 0 ? detectValuePattern(label, options) : { pattern: null, description: null };
-
-        paramList[label] = {
-            xmlName: label,
-            optionCount: options.length,
-            options: options,
-            pattern: patternInfo.pattern,
-            patternDescription: patternInfo.description
-        };
-    });
-
-    return paramList;
-}
-
-/**
- * Détecte le pattern des valeurs d'un paramètre de manière détaillée
- * @returns {Object} { pattern: string, description: string|null }
- */
-function detectValuePattern(paramName, options) {
-    if (options.length === 0) return { pattern: null, description: null };
-
-    // Analyser plusieurs valeurs pour détecter le pattern
-    const samples = options.slice(0, Math.min(5, options.length));
-
-    // ⚠️ Paramètres POC : Ne PAS documenter, juste indiquer qu'ils ne sont pas supportés
-    if (paramName.startsWith('POC ')) {
-        return {
-            pattern: `POC ${paramName.substring(4)}.{value}`,
-            description: '⚠️ NON SUPPORTÉ dans le configurateur'
-        };
+    try {
+        // Import différé : xml-parser.js dépend du navigateur, les fonctions pures
+        // de ce module doivent rester importables sous Node pour les tests.
+        const { getDatabaseXML } = await import('./xml-parser.js');
+        const xmlDoc = await getDatabaseXML(databaseId);
+        return analyzeXmlDocument(xmlDoc, databaseId);
+    } catch (error) {
+        console.error('[ERROR] analyzeDatabaseStructure:', error.message);
+        throw error;
     }
-
-    // Patterns spéciaux connus avec descriptions (PRODUCTION uniquement)
-    if (paramName === 'Decor') {
-        // Il y a 3 patterns possibles pour Decor Production:
-        // 1. V0.2 : {decorName}_{cameraName}_Tx_Ty_Tz_Rx_Ry_Rz (coordonnées numériques)
-        // 2. V0.3-V0.9.1 : {decorName}_{Flight|Ground} (position sans index)
-        // 3. V0.9.2+ : {decorName}_{Flight|Ground}_{Index} (position avec index pour tri)
-
-        const firstLabel = samples[0].label;
-
-        // Détecter si format Flight/Ground ou coordonnées numériques (vérifier label ET value)
-        const hasFlightGround = samples.some(opt =>
-            opt.label.includes('_Flight') || opt.label.includes('_Ground') ||
-            opt.value.includes('_Flight') || opt.value.includes('_Ground')
-        );
-
-        if (hasFlightGround) {
-            // Détecter si format V0.9.2+ avec index après Flight/Ground
-            // Pattern V0.9.2+ : "Studio_Ground_6", "Fjord_Flight_2"
-            // Pattern V0.3-V0.9.1 : "Studio_Ground", "Fjord_Flight"
-            const hasIndex = samples.some(opt => {
-                const parts = opt.label.split('_');
-                // Si on a 3 parties ET que la dernière partie est un nombre pur, c'est V0.9.2+
-                // Exemple: Fjord_Flight_2 → ['Fjord', 'Flight', '2']
-                return parts.length === 3 && /^\d+$/.test(parts[2]);
-            });
-
-            if (hasIndex) {
-                // Format V0.9.2+ : {decorName}_{Flight|Ground}_{Index}
-                return {
-                    pattern: `Decor.{decorName}_{Flight|Ground}_{Index}`,
-                    description: 'V0.9.2+ : decorName = Nom de l\'environnement 3D (Studio, Tarmac, Fjord, Etc..), Flight/Ground = Position de l\'avion (Ground = au sol, Flight = en vol), Index = Position de tri dans le dropdown (1, 2, 3...). Le dropdown affiche uniquement {decorName} (sans suffixes). Tri numérique par index croissant. Mode groupe de caméras `Exterieur_Decor{DecorName}`. ⚠️ Toujours utilisé avec le paramètre Position.{DecorName} (voir paramètre Position). Exemples: Studio_Ground_6, Fjord_Flight_2, Tarmac_Ground_5.'
-                };
-            } else {
-                // Format V0.3-V0.9.1 : {decorName}_{Flight|Ground} (sans index)
-                return {
-                    pattern: `Decor.{decorName}_{Flight|Ground}`,
-                    description: 'V0.3-V0.9.1 : decorName = Nom de l\'environnement 3D (Studio, Tarmac, Fjord, Etc..). Flight/Ground = Position de l\'avion dans l\'image pour filtrage (Ground = au sol, Flight = en vol). Tri alphabétique. Mode groupe de caméras `Exterieur_Decor{DecorName}`. ⚠️ Toujours utilisé avec le paramètre Position.{DecorName} (voir paramètre Position). Exemples: Studio_Ground, Fjord_Flight.'
-                };
-            }
-        } else {
-            // Format V0.2 : coordonnées numériques
-            // Vérifier si on a bien 6 parties numériques à la fin (Tx, Ty, Tz, Rx, Ry, Rz)
-            const parts = firstLabel.split('_');
-            const hasNumericCoords = parts.length >= 7 && parts.slice(-6).every(p => /^-?\d+$/.test(p));
-
-            if (hasNumericCoords) {
-                return {
-                    pattern: `Decor.{decorName}_{cameraName}_Tx_Ty_Tz_Rx_Ry_Rz`,
-                    description: 'V0.2 : decorName = Nom du décor, cameraName = Nom de la caméra à utiliser. Mode image simple (pas de groupe de caméras). Tx/Ty/Tz = Translation (coordonnées X,Y,Z), Rx/Ry/Rz = Rotation (angles en degrés) de l\'avion, appliqués dans le bloc configuration de la requête API.'
-                };
-            }
-        }
-    }
-
-    if (paramName === 'Position') {
-        return {
-            pattern: `Position.{decorName}`,
-            description: 'V0.3+ : Définit la position/pose de l\'avion dans l\'environnement 3D. decorName = Nom du décor (extrait du paramètre Decor). IMPORTANT : Le {decorName} de Position DOIT correspondre au {decorName} de Decor. Exemple : Decor.Fjord_Flight → Position.Fjord. V0.1-V0.2 : Paramètre absent (coordonnées Translation/Rotation directement dans Decor).'
-        };
-    }
-
-    if (paramName.includes('PaintScheme')) {
-        // Analyser le pattern selon le nombre de segments
-        const segmentCounts = samples.map(opt => opt.label.split('_').length);
-        const maxSegments = Math.max(...segmentCounts);
-
-        if (maxSegments === 1) {
-            // V0.1 : Format POC simple (juste le nom du schéma)
-            return {
-                pattern: `${paramName}.{schemeName}`,
-                description: 'V0.1 (POC) : schemeName = Nom du schéma de peinture uniquement (ex: Alize, Zephir). Pas de configuration de zones.'
-            };
-        }
-
-        // Détecter si on a le nouveau pattern V0.6 avec index
-        // V0.2-V0.5 : "Alize_B-0_B-D_B-D_B-D_B-D" (6 segments)
-        // V0.6      : "Alize_2_B-0_B-D_B-D_B-D_B-D" (6 segments avec index en 2ème position)
-        const hasIndex = samples.some(opt => {
-            const parts = opt.label.split('_');
-            // Si le 2ème segment est un chiffre pur, c'est un index V0.6
-            return parts.length >= 2 && /^\d+$/.test(parts[1]);
-        });
-
-        if (hasIndex) {
-            // V0.6 : Pattern avec index pour tri personnalisé
-            return {
-                pattern: `${paramName}.{schemeName}_{index}_{pair0}_{pair1}_{pair2}_{pair3}_{pair4}`,
-                description: 'V0.6+ : schemeName = Nom du schéma (Zephir, Tehuano, etc.), index = Position de tri dans le dropdown (démarre à 1), pair0-4 = Paires de couleurs pour l\'immatriculation. Chaque paire X-Y définit 2 zones : X couleur lettre {Layer0} + Y couleur contour/ombre {Layer1}. Format paire: A-0 (pas de 2ème zone) ou A-D (2 zones). Tri par index.'
-            };
-        } else {
-            // V0.2-V0.5 : Pattern sans index (tri alphabétique)
-            return {
-                pattern: `${paramName}.{schemeName}_{pair0}_{pair1}_{pair2}_{pair3}_{pair4}`,
-                description: 'V0.2-V0.5 : schemeName = Nom du schéma (Zephir, Tehuano, etc.), pair0-4 = Paires de couleurs pour l\'immatriculation. Chaque paire X-Y définit 2 zones : X couleur lettre {Layer0} + Y couleur contour/ombre {Layer1}. Format paire: A-0 (pas de 2ème zone) ou A-D (2 zones). Tri alphabétique.'
-            };
-        }
-    }
-
-    if (paramName.includes('Door') || paramName.includes('door')) {
-        return {
-            pattern: `${paramName}.{Open|Closed}`,
-            description: 'V0.2+ : Contrôle l\'ouverture/fermeture de la porte. Open = porte ouverte, Closed = porte fermée.'
-        };
-    }
-
-    if (paramName.includes('SunGlass') || paramName.includes('Sun glass')) {
-        return {
-            pattern: `${paramName}.{SunGlassON|SunGlassOFF}`,
-            description: 'V0.3+ : Contrôle les volets de hublots. SunGlassON = volets fermés (hublots cachés), SunGlassOFF = volets ouverts (hublots visibles).'
-        };
-    }
-
-    if (paramName.includes('Tablet')) {
-        return {
-            pattern: `${paramName}.{Open|Closed}`,
-            description: 'V0.3+ : Contrôle la tablette. Open = tablette dépliée, Closed = tablette repliée.'
-        };
-    }
-
-    if (paramName.includes('Lighting') || paramName.includes('Mood')) {
-        const lightType = paramName.includes('Ceiling') ? 'plafond' : 'd\'ambiance (Mood Lights)';
-        return {
-            pattern: `${paramName}.{ON|OFF}`,
-            description: `V0.3+ : Contrôle l'éclairage ${lightType}. ON = lumières allumées, OFF = lumières éteintes.`
-        };
-    }
-
-    if (paramName.includes('Spinner')) {
-        // Détecter si on a le nouveau pattern V0.9+ avec index
-        // V0.1-V0.8.1 : "PolishedAluminium" (1 segment)
-        // V0.9+       : "PolishedAluminium_1", "MatteBlack_2" (index pour tri)
-        const hasIndex = samples.some(opt => {
-            const parts = opt.label.split('_');
-            // Si dernier segment est un chiffre pur, c'est un index V0.9+
-            return parts.length >= 2 && /^\d+$/.test(parts[parts.length - 1]);
-        });
-
-        if (hasIndex) {
-            // V0.9+ : Pattern avec index pour tri personnalisé
-            return {
-                pattern: `${paramName}.{spinnerName}_{index}`,
-                description: 'V0.9+ : spinnerName = Nom de la finition du spinner (cône d\'hélice), index = Position de tri dans le dropdown (démarre à 1). Le dropdown affiche uniquement {spinnerName} (sans index). Tri numérique par index croissant. Exemples: PolishedAluminium_1, MatteBlack_2.'
-            };
-        } else {
-            // V0.1-V0.8.1 : Format simple sans index (tri alphabétique)
-            return {
-                pattern: `${paramName}.{spinnerName}`,
-                description: 'V0.1-V0.8.1 : spinnerName = Nom de la finition du spinner (cône d\'hélice). Format simple sans index. Tri alphabétique. Exemple: MatteBlack, PolishedAluminium.'
-            };
-        }
-    }
-
-    // ⚠️ Stitching est maintenant géré dans la section Interior_ (ligne 452)
-    // Ce code a été supprimé pour éviter les doublons
-
-    // US-051 : Patterns Exterior_Logo_TBM et Exterior_Logo_9xx (V0.9.7+)
-    if (paramName === 'Exterior_Logo_TBM' || paramName === 'Exterior_Logo_9xx') {
-        return {
-            pattern: `${paramName}.{colorName}_{hexCode}`,
-            description: 'V0.9.7+ : Couleur des logos TBM et 9xx sur l\'extérieur de l\'avion. Structure en 2 segments : {colorName} = Nom de la couleur pour affichage IHM/dropdown (ex: LogoBlack, LogoRed, LogoWhite). Utilisé pour le label du dropdown dans l\'interface utilisateur. {hexCode} = Code couleur HTML du logo (ex: #262626, #A40000, #EFEFEF). Peut servir à calculer un contraste avec la couleur de la zone de fuselage sur laquelle le logo est appliqué (utiliser les codes {hexLAB} des paramètres Exterior_Colors_Zone pour le calcul de contraste). Format: ColorName_HexCode. Exemples: LogoBlack_#262626, LogoRed_#A40000, LogoWhite_#EFEFEF.'
-        };
-    }
-
-    // Patterns Exterior_Colors_ZoneA, ZoneB, ZoneC, ZoneD, ZoneA+ (V0.2+)
-    // TOUTES les zones ont exactement la même structure (6 segments + metadata variable)
-    if (paramName.includes('Colors_Zone')) {
-        // Pattern différent pour ZoneA+ (affiché séparément)
-        if (paramName === 'Exterior_Colors_ZoneA+') {
-            return {
-                pattern: `Exterior_Colors_ZoneA+.{colorName}-{code}-{hexLAB}-{hexLumiscaphe}-{tagVoilure}-{metadata...}`,
-                description: 'V0.2+ : Zone de couleur A+ (voilure). Structure identique aux zones A/B/C/D (6 segments). colorName = Nom de la couleur (ex: PureWhite), code = Code Daher (ex: 09010), hexLAB = Code couleur navigateur (ex: #e0dcd1) pour calculer le contraste, hexLumiscaphe = Code couleur API Lumiscaphe (ex: #E0DAC7) pour colorer les lettres d\'immatriculation, tagVoilure = Tag de filtrage (toujours "A+" pour cette zone), metadata... = Mots-clés pour recherche, en nombre variable (ex: 09010-pure-white-solid-light).'
-            };
-        }
-
-        // Pattern pour ZoneA, ZoneB, ZoneC, ZoneD (regroupées)
-        return {
-            pattern: `Exterior_Colors_ZoneA | Exterior_Colors_ZoneB | Exterior_Colors_ZoneC | Exterior_Colors_ZoneD.{colorName}-{code}-{hexLAB}-{hexLumiscaphe}-{tagVoilure}-{metadata...}`,
-            description: 'V0.2+ : Zones de couleur A/B/C/D (fuselage). Toutes utilisent exactement la même structure (6 segments). colorName = Nom de la couleur (ex: PureWhite), code = Code Daher (ex: 09010), hexLAB = Code couleur navigateur (ex: #e0dcd1) pour calculer le contraste, hexLumiscaphe = Code couleur API Lumiscaphe (ex: #E0DAC7) pour colorer les lettres d\'immatriculation, tagVoilure = Tag de filtrage (A+ ou noA+) pour contrôler la disponibilité dans le dropdown Zone A+, metadata... = Mots-clés pour recherche, en nombre variable (ex: 09010-pure-white-solid-light).'
-        };
-    }
-
-    // Patterns Interior_ (V0.2+) - 7 catégories distinctes selon DATABASE-PATTERNS.md
-    if (paramName.startsWith('Interior_')) {
-        // Catégorie 1 : Matériaux Cuir/Suède avec Code Daher (4 segments)
-        // Interior_SeatCovers, Interior_UpperSidePanel, Interior_LowerSidePanel, Interior_Ultra-SuedeRibbon
-        if (paramName === 'Interior_SeatCovers' || paramName === 'Interior_UpperSidePanel' ||
-            paramName === 'Interior_LowerSidePanel' || paramName === 'Interior_Ultra-SuedeRibbon') {
-            return {
-                pattern: `${paramName}.{Name}_{Code}_{Type}_{Premium}`,
-                description: 'V0.2+ : Matériau avec code Daher (4 segments). Name = Nom couleur (ex: BeigeGray), Code = Code Daher 4 chiffres (ex: 2176), Type = Leather ou Suede, Premium = Niveau de finition pour filtrage.'
-            };
-        }
-
-        // Catégorie 2 : Finitions sans Code (3 segments)
-        // Interior_Carpet, Interior_MetalFinish
-        if (paramName === 'Interior_Carpet' || paramName === 'Interior_MetalFinish') {
-            return {
-                pattern: `${paramName}.{Name}_{Type}_{Premium}`,
-                description: 'V0.2+ : Finition sans code (3 segments). Format: {Name}_{Type}_{Premium}. Exemples: LightBrown_carpet_Premium, BrushedStainless_metal_Premium.'
-            };
-        }
-
-        // Catégorie 3 : TabletFinish - Type composé (4 segments)
-        if (paramName === 'Interior_TabletFinish') {
-            return {
-                pattern: `${paramName}.{Name}_{Type}_{SubType}_{Premium}`,
-                description: 'V0.2+ : Finition tablette (4 segments). Name = Nom du bois/matériau (ex: SapelliMat, Carbon), Type = Identifiant fixe, SubType = wood ou carbonFiber, Premium = Niveau de finition.'
-            };
-        }
-
-        // Catégorie 4 : Couleurs simples (2 segments) - Stitching
-        if (paramName === 'Interior_Stitching') {
-            return {
-                pattern: `${paramName}.{ColorName}_{Premium}`,
-                description: 'V0.3+ : Couleur du fil de couture des sièges (2 segments). ColorName = Nom de la couleur (ex: BeigeGrey, White, Black, Charcoal), Premium = Niveau de finition.'
-            };
-        }
-
-        // Catégorie 5 : Options binaires (2 segments) - PerforatedSeatOptions
-        if (paramName === 'Interior_PerforatedSeatOptions') {
-            return {
-                pattern: `${paramName}.{OptionName}_{Premium}`,
-                description: 'V0.2+ : Option perforation sièges (2 segments). Format: {OptionName}_{Premium}. Exemples: NoSeatPerforation_Premium, SeatPerforation_Premium.'
-            };
-        }
-
-        // Catégorie 6 : Type matériau seul (2 segments) - CentralSeatMaterial
-        if (paramName === 'Interior_CentralSeatMaterial') {
-            return {
-                pattern: `${paramName}.{Type}_{Premium}`,
-                description: 'V0.2+ : Matériau central siège (2 segments). Format: {Type}_{Premium}. Exemples: Leather_Premium, Suede_Premium.'
-            };
-        }
-
-        // Catégorie 7 : Seatbelts - EXCEPTION sans Premium (2 segments)
-        if (paramName === 'Interior_Seatbelts') {
-            return {
-                pattern: `${paramName}.{ColorName}_{Type}`,
-                description: 'V0.2+ : Couleur ceintures (2 segments). Format: {ColorName}_{Type}. Exemples: OatMeal_belt, Black_belt, Charcoal_belt. ⚠️ Pas de suffixe _Premium.'
-            };
-        }
-
-        // Fallback générique si nouveau paramètre Interior_ inconnu
-        const firstValue = samples.length > 0 ? samples[0].label : '';
-        const segments = firstValue.split('_').length;
-        return {
-            pattern: `${paramName}.{materialName}`,
-            description: `V0.2+ : Paramètre Interior détecté (${segments} segments). Voir les exemples ci-dessous pour la structure exacte.`
-        };
-    }
-
-    // Pattern Version
-    if (paramName === 'Version') {
-        return {
-            pattern: `Version.{960|980}`,
-            description: 'V0.1+ : Modèle de l\'avion. 960 = TBM 960, 980 = TBM 980.'
-        };
-    }
-
-    // Pattern générique: analyser la structure réelle
-    const firstValue = options[0].value;
-
-    if (firstValue.startsWith(paramName + '.')) {
-        const suffix = firstValue.substring(paramName.length + 1);
-
-        // Détecter si contient des underscores (multi-parties)
-        if (suffix.includes('_')) {
-            const parts = suffix.split('_');
-            return {
-                pattern: `${paramName}.{part1}_..._{part${parts.length}}`,
-                description: null
-            };
-        }
-
-        return {
-            pattern: `${paramName}.{value}`,
-            description: null
-        };
-    }
-
-    return {
-        pattern: firstValue,
-        description: 'Pattern personnalisé, voir exemples ci-dessous.'
-    };
-}
-
-/**
- * Analyse tous les ConfigurationBookmarks
- */
-function analyzeConfigurationBookmarks(xmlDoc) {
-    const bookmarks = xmlDoc.querySelectorAll('ConfigurationBookmark');
-    const bookmarkList = [];
-
-    bookmarks.forEach(bookmark => {
-        const label = bookmark.getAttribute('label');
-        const value = bookmark.getAttribute('value');
-        if (label) {
-            bookmarkList.push({
-                label: label,
-                value: value || '(vide)'
-            });
-        }
-    });
-
-    return bookmarkList;
-}
-
-/**
- * Analyse les options de prestige
- */
-function analyzePrestigeOptions(xmlDoc) {
-    const prestiges = xmlDoc.querySelectorAll('ConfigurationBookmark[label^="Interior_PrestigeSelection_"]');
-    const prestigeList = [];
-
-    prestiges.forEach(bookmark => {
-        const label = bookmark.getAttribute('label');
-        if (label) {
-            const prestigeName = label.replace('Interior_PrestigeSelection_', '');
-            prestigeList.push(prestigeName);
-        }
-    });
-
-    return prestigeList;
-}
-
-/**
- * Détecte le pattern d'un bookmark et retourne sa description
- * @param {Array} bookmarks - Liste des bookmarks
- * @returns {Array} Patterns détectés avec exemples
- */
-function analyzeBookmarkPatterns(bookmarks) {
-    const patterns = {};
-
-    bookmarks.forEach(bookmark => {
-        const label = bookmark.label;
-
-        // Pattern 1 : {PaintSchemeName}_RegL/RegR_{X}_{Y} (V0.6+)
-        if (label.match(/^[A-Za-z]+_Reg[LR]_-?\d+\.?\d*_-?\d+\.?\d*$/)) {
-            const key = 'Reg_V0.6';
-            if (!patterns[key]) {
-                patterns[key] = {
-                    pattern: '{PaintSchemeName}_RegL_{X}_{Y}\n{PaintSchemeName}_RegR_{X}_{Y}',
-                    description: 'V0.6+ : Points de départ pour positionnement de l\'immatriculation des deux côtés de l\'avion. PaintSchemeName = Nom du schéma de peinture (ex: Alize, Meltem, Mistral, Sirocco, Tehuano, Zephir), RegL = Tag de surface "Registration Left" (côté gauche), RegR = Tag de surface "Registration Right" (côté droit), X = Position horizontale en mètres (coordonnée 3D), Y = Position verticale en mètres (coordonnée 3D). Utilisé pour calculer les positions des lettres d\'immatriculation.',
-                    examples: []
-                };
-            }
-            patterns[key].examples.push(label);
-        }
-        // Pattern 2 : {PaintSchemeName}_RegL/RegR_{X1}_{X2}_{X3}_{X4}_{X5}_{X6}_{Y} (V0.2-V0.5)
-        else if ((label.includes('_RegL_') || label.includes('_RegR_')) && label.split('_').length >= 8) {
-            const key = 'Reg_V0.2';
-            if (!patterns[key]) {
-                patterns[key] = {
-                    pattern: '{PaintSchemeName}_RegL_{X1}_{X2}_{X3}_{X4}_{X5}_{X6}_{Y}\n{PaintSchemeName}_RegR_{X1}_{X2}_{X3}_{X4}_{X5}_{X6}_{Y}',
-                    description: 'V0.2-V0.5 : Points de départ pour positionnement de l\'immatriculation (format long). PaintSchemeName = Nom du schéma de peinture, RegL = Tag de surface "Registration Left" (côté gauche), RegR = Tag de surface "Registration Right" (côté droit), X1-X6 = 6 positions horizontales alternatives en mètres (le code utilise X1), Y = Position verticale en mètres. Utilisé pour calculer les positions des lettres d\'immatriculation.',
-                    examples: []
-                };
-            }
-            patterns[key].examples.push(label);
-        }
-        // Pattern 5 : Exterior_{PaintSchemeName}
-        else if (label.match(/^Exterior_(Alize|Meltem|Mistral|Sirocco|Tehuano|Zephir|Zephyr)$/)) {
-            const key = 'Exterior';
-            if (!patterns[key]) {
-                patterns[key] = {
-                    pattern: 'Exterior_{PaintSchemeName}',
-                    description: 'V0.2+ : Bookmark de configuration complète pour les couleurs extérieures selon le schéma de peinture. PaintSchemeName = Nom du schéma de peinture (ex: Alize, Meltem, Mistral, Sirocco, Tehuano, Zephyr). Contient une configuration prédéfinie de 5 zones de couleur (Exterior_Colors_ZoneA, Exterior_Colors_ZoneB, Exterior_Colors_ZoneC, Exterior_Colors_ZoneD, Exterior_Colors_ZoneA+). Permet de modifier toute la configuration extérieure de l\'avion en une seule fois en envoyant toutes les valeurs du bookmark. Exemple: Exterior_Alize contient "Exterior_Colors_ZoneA+.PureWhite-09010-#e0dcd1-#E0DAC7-A+-09010-pure-white-solid-light;Exterior_Colors_ZoneA.PureWhite-09010-#e0dcd1-#E0DAC7-A+-09010-pure-white-solid-light;..."',
-                    examples: []
-                };
-            }
-            patterns[key].examples.push(label);
-        }
-        // Pattern 6 : Interior_PrestigeSelection_{PrestigeName}
-        else if (label.startsWith('Interior_PrestigeSelection_')) {
-            const key = 'Prestige';
-            if (!patterns[key]) {
-                patterns[key] = {
-                    pattern: 'Interior_PrestigeSelection_{PrestigeName}',
-                    description: 'V0.2+ : Bookmark de configuration complète pour le niveau de finition Prestige de l\'intérieur. PrestigeName = Nom du niveau de prestige (ex: Oslo, SanPedro, London, Labrador, GooseBay, BlackFriars, Fjord, Atacama). Contient une configuration prédéfinie de 11 paramètres intérieur (Interior_Carpet, Interior_CentralSeatMaterial, Interior_LowerSidePanel, Interior_MetalFinish, Interior_PerforatedSeatOptions, Interior_SeatCovers, Interior_Seatbelts, Interior_Stitching, Interior_TabletFinish, Interior_Ultra-SuedeRibbon, Interior_UpperSidePanel). Permet de modifier toute la configuration intérieure de l\'avion en une seule fois en envoyant toutes les valeurs du bookmark. Exemple: Interior_PrestigeSelection_Oslo contient "Interior_Carpet.LightBrown_carpet_Premium;Interior_CentralSeatMaterial.Leather_Premium;Interior_LowerSidePanel.BeigeGray_2176_Leather_Premium;..."',
-                    examples: []
-                };
-            }
-            patterns[key].examples.push(label);
-        }
-        // Pattern 7 : Tehuano export (bookmark unique)
-        else if (label === 'Tehuano export') {
-            const key = 'TehuanoExport';
-            if (!patterns[key]) {
-                patterns[key] = {
-                    pattern: 'Tehuano export',
-                    description: 'V0.2+ : Bookmark unique de configuration par défaut garantie en fin de travail Lumiscaphe. Utilisé pour s\'assurer qu\'une configuration valide et complète est toujours disponible après les opérations de rendu.',
-                    examples: []
-                };
-            }
-            patterns[key].examples.push(label);
-        }
-        // Pattern 8 : Autres bookmarks génériques
-        else {
-            const key = 'Other';
-            if (!patterns[key]) {
-                patterns[key] = {
-                    pattern: 'Divers',
-                    description: 'Bookmarks de configuration ou de positionnement dont le pattern n\'est pas standardisé.',
-                    examples: []
-                };
-            }
-            patterns[key].examples.push(label);
-        }
-    });
-
-    return Object.values(patterns);
-}
-
-/**
- * Trouve le nom XML d'un paramètre canonique selon la base actuelle
- * @param {Object} structure - Structure analysée de la base
- * @param {string} canonicalName - Nom canonique (ex: "Decor", "Door_pilot")
- * @returns {string|null} Nom XML réel ou null si absent
- */
-export function getParameterXmlName(structure, canonicalName) {
-    // Mapping des noms canoniques vers les variantes possibles
-    const variants = {
-        'Decor': [structure.features.decorNaming],
-        'Door_pilot': [structure.features.doorPilotNaming],
-        'Door_passenger': [structure.features.doorPassengerNaming],
-        'SunGlass': [structure.features.sunGlassNaming],
-        'Lighting_Ceiling': [structure.features.lightingCeilingNaming]
-    };
-
-    // Si le paramètre a des variantes connues
-    if (variants[canonicalName]) {
-        const xmlName = variants[canonicalName][0];
-        return structure.parameters[xmlName] ? xmlName : null;
-    }
-
-    // Sinon, chercher directement
-    return structure.parameters[canonicalName] ? canonicalName : null;
-}
-
-/**
- * Vérifie si une feature est disponible
- * @param {Object} structure - Structure analysée
- * @param {string} featureName - Nom de la feature
- * @returns {boolean}
- */
-export function hasFeature(structure, featureName) {
-    return structure.features[featureName] || false;
 }
 
 /**
@@ -739,5 +444,4 @@ export function exportStructureAsJSON(structure, filename = 'database-schema.jso
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-
 }

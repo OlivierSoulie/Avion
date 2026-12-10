@@ -68,8 +68,8 @@ import {
     currentDatabaseStructure
 } from './config-schema-modal.js';
 
-// Gestion des dropdowns
-import { populateAllDropdowns } from './dropdown-manager.js';
+// Construction des controles depuis le profil
+import { buildInterface } from './controls/interface-builder.js';
 
 // ======================================
 // Re-exports publics
@@ -128,8 +128,8 @@ export {
     currentDatabaseStructure
 };
 
-// Dropdowns
-export { populateAllDropdowns };
+// Controles generes
+export { buildInterface };
 
 // ======================================
 // Export par défaut pour compatibilité
@@ -187,6 +187,6 @@ export default {
     openConfigSchemaModal,
     closeConfigSchemaModal,
 
-    // Dropdowns
-    populateAllDropdowns
+    // Controles generes
+    buildInterface
 };

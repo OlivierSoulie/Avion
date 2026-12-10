@@ -6,6 +6,11 @@
 
 import { API_BASE_URL } from '../config.js';
 import { getDatabaseId, registerXMLCacheInvalidator } from './api-client.js';
+import { requireProfile, getControls, getView } from '../profile/profile-store.js';
+import { getEmittedName } from '../profile/profile-emit.js';
+import { applyOptionFormat, humanizeLabel } from '../profile/profile-formats.js';
+import { getPresetName, getPresetBookmarkLabel, isPresetMemberPart, parsePresetBookmark, findPresetFromConfig } from '../profile/profile-preset.js';
+import { expandPattern, getExteriorGroupNames, getMinimumCameraCount, pickCameras } from '../profile/profile-views.js';
 
 // ======================================
 // Cache XML
@@ -58,12 +63,40 @@ export async function getDatabaseXML() {
 }
 
 // ======================================
+// Lecture du profil
+// ======================================
+
+/**
+ * @param {string} name - Vue du profil (exterior, interior, configuration, overview, pdf)
+ * @returns {Object} Description de la vue
+ * @throws {Error} Aucun profil, ou vue absente du profil
+ */
+function requireView(name) {
+    requireProfile();
+    const view = getView(name);
+    if (!view) throw new Error(`Vue "${name}" absente du profil`);
+    return view;
+}
+
+/**
+ * @param {NodeList|Array} groups - Groupes de cameras du XML
+ * @param {string} name - Nom exact
+ * @returns {Element|null}
+ */
+function findGroupByName(groups, name) {
+    for (const group of groups) {
+        if (group.getAttribute('name') === name) return group;
+    }
+    return null;
+}
+
+// ======================================
 // Recherche de groupes et caméras
 // ======================================
 
 /**
- * Trouve l'ID d'un groupe de caméras selon le décor et le type de vue
- * @param {string} decorName - Nom du décor (ex: "Tarmac", "Studio")
+ * Trouve l'ID d'un groupe de caméras selon le décor et le type de vue (noms de groupes lus dans `views`)
+ * @param {string} decorName - Valeur du décor
  * @param {string} viewType - Type de vue ("exterior", "interior", "configuration")
  * @returns {Promise<string>} L'ID du groupe caméra
  * @throws {Error} Si aucun groupe n'est trouvé
@@ -73,63 +106,29 @@ export async function findCameraGroupId(decorName, viewType = "exterior") {
     const groups = xmlDoc.querySelectorAll('Group');
 
     if (viewType === "interior") {
-        for (let group of groups) {
-            const groupName = group.getAttribute('name');
-            if (groupName === "Interieur") {
-                return group.getAttribute('id');
-            }
-        }
-        throw new Error('Groupe caméra "Interieur" introuvable dans le XML');
+        const name = requireView('interior').group;
+        const group = findGroupByName(groups, name);
+        if (group) return group.getAttribute('id');
+        throw new Error(`Groupe caméra "${name}" introuvable dans le XML`);
     }
 
     if (viewType === "configuration") {
-        for (let group of groups) {
-            const groupName = group.getAttribute('name');
-            if (groupName === "Configuration") {
-                return group.getAttribute('id');
-            }
-        }
-        throw new Error(`Groupe caméra "Configuration" introuvable`);
+        const name = requireView('configuration').group;
+        const group = findGroupByName(groups, name);
+        if (group) return group.getAttribute('id');
+        throw new Error(`Groupe caméra "${name}" introuvable`);
     }
 
-    let decorBaseName = decorName;
-    // Extraire le nom de base du décor selon le format
-    // V0.2 : {decorName}_{cameraName}_Tx_Ty_Tz_Rx_Ry_Rz → extraire decorName
-    // V0.3-V0.9.1 : {decorName}_{Ground|Flight} → extraire decorName
-    // V0.9.2+ : {decorName}_{Ground|Flight}_{index} → extraire decorName
-    if (/^[A-Za-z]+_[\d\-_]+$/.test(decorName)) {
-        // V0.2 : Format avec coordonnées numériques
-        decorBaseName = decorName.split('_')[0];
-    } else if (/^[A-Za-z]+_(Ground|Flight)_\d+$/.test(decorName)) {
-        // V0.9.2+ : Format avec Ground/Flight et index
-        decorBaseName = decorName.split('_')[0];
-    } else if (/^[A-Za-z]+_(Ground|Flight)$/.test(decorName)) {
-        // V0.3-V0.9.1 : Format avec Ground/Flight SANS index
-        decorBaseName = decorName.split('_')[0];
+    const names = getExteriorGroupNames(requireView('exterior'), decorName);
+    const exact = findGroupByName(groups, names.exact);
+    if (exact) return exact.getAttribute('id');
+
+    for (const group of groups) {
+        if ((group.getAttribute('name') || '').includes(names.contains)) return group.getAttribute('id');
     }
 
-    const target = `Exterieur_Decor${decorBaseName}`;
-    for (let group of groups) {
-        const groupName = group.getAttribute('name');
-        if (groupName === target) {
-            return group.getAttribute('id');
-        }
-    }
-
-    const partialTarget = `Decor${decorBaseName}`;
-    for (let group of groups) {
-        const groupName = group.getAttribute('name') || '';
-        if (groupName.includes(partialTarget)) {
-            return group.getAttribute('id');
-        }
-    }
-
-    for (let group of groups) {
-        const groupName = group.getAttribute('name');
-        if (groupName === 'Exterieur') {
-            return group.getAttribute('id');
-        }
-    }
+    const fallback = findGroupByName(groups, names.fallback);
+    if (fallback) return fallback.getAttribute('id');
 
     throw new Error(`Groupe caméra introuvable pour décor: ${decorName}`);
 }
@@ -249,37 +248,24 @@ export async function getCameraSensorInfo(cameraId) {
 }
 
 /**
- * US-044 : Récupère les caméras du groupe "Overview" depuis le XML
- * @returns {Promise<Array<Object>>} Array de 4 objets caméra {id, name, sensorWidth, sensorHeight}
- * @throws {Error} Si le groupe "Overview" n'existe pas ou si moins de 4 caméras
+ * US-044 : Récupère les caméras du groupe de la vue Overview (`views.overview.group`) depuis le XML
+ * @returns {Promise<Array<Object>>} Caméras {id, name, sensorWidth, sensorHeight}
+ * @throws {Error} Si le groupe n'existe pas ou n'a aucune caméra
  */
 export async function getCameraGroupOverview() {
-
+    const groupName = requireView('overview').group;
     const xmlDoc = await getDatabaseXML();
-    const groups = xmlDoc.querySelectorAll('Group');
-
-
-    // Rechercher le groupe avec name="Overview"
-    let overviewGroup = null;
-    for (let group of groups) {
-        const groupName = group.getAttribute('name');
-        if (groupName === 'Overview') {
-            overviewGroup = group;
-            break;
-        }
-    }
+    const overviewGroup = findGroupByName(xmlDoc.querySelectorAll('Group'), groupName);
 
     if (!overviewGroup) {
-        throw new Error('❌ Groupe caméra "Overview" introuvable dans le XML');
+        throw new Error(`❌ Groupe caméra "${groupName}" introuvable dans le XML`);
     }
-
-    const groupId = overviewGroup.getAttribute('id');
 
     // Récupérer toutes les caméras du groupe
     const cameraElements = overviewGroup.querySelectorAll('Camera');
 
     if (cameraElements.length === 0) {
-        throw new Error('❌ Aucune caméra trouvée dans le groupe "Overview"');
+        throw new Error(`❌ Aucune caméra trouvée dans le groupe "${groupName}"`);
     }
 
     // Parser les caméras et récupérer leurs sensors
@@ -294,7 +280,6 @@ export async function getCameraGroupOverview() {
             continue;
         }
 
-        // Récupérer les dimensions du sensor
         try {
             const sensorInfo = await getCameraSensorInfo(cameraId);
             cameras.push({
@@ -387,7 +372,7 @@ export function findColorDataInXML(xmlRoot, parameterLabel, colorName) {
  * Fonction générique pour extraire les options d'un Parameter du XML
  * Utilisable pour tous les dropdowns (intérieur ET extérieur)
  * @param {XMLDocument} xmlDoc - Le document XML de la database
- * @param {string} parameterLabel - Le label du Parameter (ex: "Interior_Carpet", "Exterior_Version")
+ * @param {string} parameterLabel - Le label du Parameter
  * @param {boolean} formatLabel - Si true, formate le label (ex: "BeigeGray_2242" → "Beige Gray"). Si false, utilise le label brut
  * @returns {Array} Tableau d'options [{label, value}]
  */
@@ -408,25 +393,7 @@ export function extractParameterOptions(xmlDoc, parameterLabel, formatLabel = tr
         if (rawLabel && symbol) {
             // Extraire la valeur après le point : "Interior_Carpet.XXX" → "XXX"
             const configValue = symbol.split('.')[1] || rawLabel;
-
-            let displayLabel;
-            if (formatLabel) {
-                // US-038 : Formatter le label : "BlackOnyx_5557_Suede_Premium" → "Black Onyx"
-                // Prendre le premier segment (avant underscore)
-                const namePart = rawLabel.split('_')[0];
-                // Enlever tout chiffre résiduel (ex: "WhiteSand2192" → "WhiteSand")
-                const cleanName = namePart.replace(/\d+/g, '');
-                // Convertir CamelCase en espaces : "BlackOnyx" → "Black Onyx"
-                displayLabel = cleanName.replace(/([A-Z])/g, ' $1').trim();
-
-                // Debug log pour tracer le formatage (US-038)
-                if (rawLabel.includes('Onyx') || rawLabel.includes('Sand') || rawLabel.includes('Suede')) {
-                }
-            } else {
-                // Utiliser le label brut
-                displayLabel = rawLabel;
-            }
-
+            const displayLabel = formatLabel ? humanizeLabel(rawLabel) : rawLabel;
             options.push({ label: displayLabel, value: configValue });
         }
     });
@@ -435,345 +402,155 @@ export function extractParameterOptions(xmlDoc, parameterLabel, formatLabel = tr
 }
 
 // ======================================
-// Extraction options Extérieur
+// Extraction des options, pilotée par le profil
 // ======================================
 
 /**
- * Extrait les options disponibles pour les dropdowns extérieur depuis le XML
- * Retourne un objet avec les listes pour chaque dropdown
+ * @param {Object} control - Contrôle du profil
+ * @returns {string[]} Variantes du nom de paramètre
+ */
+function getVariants(control) {
+    return Array.isArray(control.parameter) ? control.parameter : [control.parameter];
+}
+
+/**
+ * @param {XMLDocument} xmlDoc - Document XML
+ * @param {Object} control - Contrôle du profil
+ * @returns {boolean} true si une variante du paramètre existe dans la base
+ */
+function hasControlParameter(xmlDoc, control) {
+    return getVariants(control).some((name) => xmlDoc.querySelector(`Parameter[label="${name}"]`));
+}
+
+/**
+ * Options d'un contrôle : première variante présente dans la base qui porte des valeurs, mise en forme selon `format`
+ * @param {XMLDocument} xmlDoc - Document XML
+ * @param {Object} control - Contrôle du profil
+ * @returns {Array<{label: string, value: string}>}
+ */
+function readControlOptions(xmlDoc, control) {
+    for (const name of getVariants(control)) {
+        if (!xmlDoc.querySelector(`Parameter[label="${name}"]`)) continue;
+        const options = extractParameterOptions(xmlDoc, name, control.format === 'humanize');
+        if (options.length > 0) return applyOptionFormat(control.format, options);
+    }
+    return [];
+}
+
+/**
+ * @param {XMLDocument} xmlDoc - Document XML
+ * @returns {Array<{label: string, value: string}>} Réglages d'ambiance de la base : signets de préfixe `interiorPreset.bookmarkPrefix`
+ */
+function readPresetBookmarks(xmlDoc) {
+    const preset = requireProfile().interiorPreset;
+    if (!preset) return [];
+    const nodes = xmlDoc.querySelectorAll(`ConfigurationBookmark[label^="${preset.bookmarkPrefix}"]`);
+    return Array.from(nodes).map((node) => ({ label: node.getAttribute('label'), value: node.getAttribute('value') }));
+}
+
+/**
+ * @param {XMLDocument} xmlDoc - Document XML
+ * @param {Object} [values] - Valeurs par clé de contrôle (état) : avec `interiorPreset.bookmarkSuffix`, seuls les signets de l'avion affiché sont gardés
+ * @returns {Array<{label: string, value: string}>} Options du réglage d'ambiance (nom du réglage)
+ */
+export function readPresetOptions(xmlDoc, values = {}) {
+    const profile = requireProfile();
+    return readPresetBookmarks(xmlDoc)
+        .map((bookmark) => getPresetName(profile, bookmark.label, values))
+        .filter((name) => name !== null)
+        .map((name) => ({ label: name, value: name }));
+}
+
+/**
+ * @param {XMLDocument} xmlDoc - Document XML
+ * @param {string} name - Nom du réglage
+ * @param {Object} values - Valeurs par clé de contrôle (état)
+ * @returns {Element|null} Signet du réglage, ou null s'il n'existe pas
+ */
+function findPresetBookmark(xmlDoc, name, values) {
+    const label = getPresetBookmarkLabel(requireProfile(), name, values);
+    return label === null ? null : xmlDoc.querySelector(`ConfigurationBookmark[label="${label}"]`);
+}
+
+/**
+ * @param {XMLDocument} xmlDoc - Document XML
+ * @returns {Array<{label: string, value: string}>} Schémas de peinture (libellé court, valeur complète)
+ */
+function readPaintOptions(xmlDoc) {
+    const paint = requireProfile().paint;
+    if (!paint) return [];
+    return applyOptionFormat('paintScheme', extractParameterOptions(xmlDoc, paint.parameter, false));
+}
+
+/**
+ * @param {XMLDocument} xmlDoc - Document XML
+ * @returns {Array<{label: string, value: string}>} Décors (libellé court, valeur complète)
+ */
+function readDecorOptions(xmlDoc) {
+    const decor = requireProfile().scene && requireProfile().scene.decor;
+    if (!decor) return [];
+    const raw = extractParameterOptions(xmlDoc, decor.parameter, false);
+    if (raw.length === 0) {
+        console.warn('⚠️ Paramètre de décor non trouvé');
+        return [];
+    }
+    return applyOptionFormat(decor.format, raw);
+}
+
+/**
+ * @param {XMLDocument} xmlDoc - Document XML
+ * @param {Object[]} controls - Contrôles à lire
+ * @returns {Object} Options par clé de contrôle
+ */
+function readOptionsForControls(xmlDoc, controls) {
+    const options = {};
+    controls.forEach((control) => {
+        options[control.key] = readControlOptions(xmlDoc, control);
+    });
+    return options;
+}
+
+/**
+ * Options des listes déroulantes extérieur et des bascules, depuis le XML et le profil
  * @param {XMLDocument} xmlDoc - Le document XML de la database
- * @returns {Object} Objet contenant les listes d'options pour chaque dropdown
+ * @returns {Object} Options par clé de contrôle, plus paintScheme, prestige, decor, styleSlanted, styleStraight
  */
 export function getExteriorOptionsFromXML(xmlDoc) {
-
-    // Fonctions spéciales pour formater les labels
-
-    // V0.2-V0.5 : "Alize_B-0_B-D_B-D_B-D_B-D" → "Alize"
-    // V0.6+     : "Alize_2_B-0_B-D_B-D_B-D_B-D" → "Alize" (ignorer l'index)
-    const formatPaintSchemeLabel = (rawLabel) => {
-        return rawLabel.split('_')[0];
+    const profile = requireProfile();
+    const styles = (profile.registration && profile.registration.styles) || {};
+    return {
+        ...readOptionsForControls(xmlDoc, getControls()),
+        paintScheme: readPaintOptions(xmlDoc),
+        prestige: readPresetOptions(xmlDoc),
+        decor: readDecorOptions(xmlDoc),
+        styleSlanted: [...(styles.slanted || [])],
+        styleStraight: [...(styles.straight || [])]
     };
-
-    // Extrait l'index si présent dans le pattern V0.6+
-    // "Alize_2_B-0_..." → 2
-    // "Alize_B-0_..." → null (anciennes versions)
-    const extractPaintSchemeIndex = (rawLabel) => {
-        const parts = rawLabel.split('_');
-        // V0.6+ : Si le 2ème segment est un chiffre pur, c'est l'index
-        if (parts.length >= 2 && /^\d+$/.test(parts[1])) {
-            return parseInt(parts[1], 10);
-        }
-        return null; // Pas d'index (V0.2-V0.5)
-    };
-
-    // Extrait UNIQUEMENT le {decorName} du pattern, data-driven
-    // Patterns selon les versions :
-    // - V0.1 : "FJORD" → "Fjord"
-    // - V0.2 : Pattern "{decorName}_{cameraName}_Tx_Ty_Tz_Rx_Ry_Rz"
-    //          "Fjord_201_0_0_0_0_-90_-15" → decorName = "Fjord"
-    //          "StudioFlight_360_0_0_0_0_0_0" → decorName = "StudioFlight" (Flight/Ground FAIT PARTIE du decorName)
-    // - V0.3+ : Pattern "{decorName}_{Flight|Ground}"
-    //           "Studio_Ground" → decorName = "Studio" (Flight/Ground est SÉPARÉ)
-    //           "Fjord_Flight" → decorName = "Fjord"
-    const extractDecorName = (rawLabel) => {
-        // ⚠️ Plus de support pour "POC Decor." - bases Production uniquement
-        let name = rawLabel;
-
-        // Pattern V0.9.2+ : {decorName}_{Flight|Ground}_{index}
-        // Identifier par : se termine par _Flight_X ou _Ground_X où X est un chiffre
-        const v092Match = name.match(/^([A-Za-z]+)_(Flight|Ground)_\d+$/);
-        if (v092Match) {
-            // "Fjord_Flight_2" → "Fjord" (nom seul, sans Flight/Ground ni index)
-            return v092Match[1];
-        }
-
-        // Pattern V0.3-V0.9.1 : {decorName}_{Flight|Ground}
-        // Identifier par : se termine par _Flight ou _Ground (pas de chiffres après)
-        const v03Match = name.match(/^([A-Za-z]+)_(Flight|Ground)$/);
-        if (v03Match) {
-            // "Studio_Ground" → "Studio" (Flight/Ground séparé du decorName)
-            return v03Match[1];
-        }
-
-        // Pattern V0.2 : {decorName}_{cameraId}_Tx_Ty_Tz_Rx_Ry_Rz
-        // Identifier par : underscore suivi de chiffres
-        const v02Match = name.match(/^([A-Za-z]+(?:Flight|Ground)?)_\d+/);
-        if (v02Match) {
-            // "StudioFlight_360_..." → "StudioFlight" (Flight/Ground fait partie du decorName)
-            // "Fjord_201_..." → "Fjord"
-            return v02Match[1];
-        }
-
-        // V0.1 ou autre : retourner tel quel
-        return name;
-    };
-
-    // Fonction pour extraire l'index du décor : "Fjord_Flight_2" → 2, "Studio_Ground" → null
-    const extractDecorIndex = (rawLabel) => {
-        // Pattern V0.9.2+ : {decorName}_{Flight|Ground}_{index}
-        const match = rawLabel.match(/^[A-Za-z]+_(Flight|Ground)_(\d+)$/);
-        if (match) {
-            return parseInt(match[2], 10);
-        }
-        return null; // Pas d'index
-    };
-
-    const options = {
-        version: [],
-        paintScheme: [],
-        prestige: [],
-        spinner: [],
-        decor: [],
-        styleSlanted: [],
-        styleStraight: [],
-        // US-053/US-054 : Toggles extraits du XML (pas hardcodés)
-        sunGlass: [],
-        tablet: [],
-        doorPilot: [],
-        doorPassenger: [],
-        moodLights: [],
-        lightingCeiling: []
-    };
-
-    // Version (TBM 960, 980)
-    options.version = extractParameterOptions(xmlDoc, 'Version', false);
-
-    // Paint Scheme - extraire et formater
-    const paintRaw = extractParameterOptions(xmlDoc, 'Exterior_PaintScheme', false);
-
-    // Mapper avec extraction de l'index (V0.6+)
-    const paintWithIndex = paintRaw.map(opt => ({
-        label: formatPaintSchemeLabel(opt.label), // Label court pour affichage dropdown : "Alize"
-        value: opt.value,                         // Valeur COMPLÈTE du XML pour l'API : "Alize_2_B-0_B-D_..."
-        index: extractPaintSchemeIndex(opt.label), // null si pas d'index (V0.2-V0.5)
-        rawLabel: opt.label // Garder le label brut pour debug
-    }));
-
-    // Trier : par index si présent (V0.6+), sinon alphabétiquement (V0.2-V0.5)
-    const hasIndex = paintWithIndex.some(opt => opt.index !== null);
-    if (hasIndex) {
-        // V0.6+ : Tri par index croissant
-        paintWithIndex.sort((a, b) => {
-            const indexA = a.index ?? Infinity; // Si pas d'index, mettre à la fin
-            const indexB = b.index ?? Infinity;
-            return indexA - indexB;
-        });
-    } else {
-        paintWithIndex.sort((a, b) => a.label.localeCompare(b.label));
-    }
-
-    // Garder seulement label/value pour l'API finale
-    options.paintScheme = paintWithIndex.map(opt => ({
-        label: opt.label,
-        value: opt.value
-    }));
-
-    // Prestige - SPECIAL : Les prestiges sont des ConfigurationBookmark, pas des Parameters
-    const prestigeBookmarks = xmlDoc.querySelectorAll('ConfigurationBookmark[label^="Interior_PrestigeSelection_"]');
-    options.prestige = Array.from(prestigeBookmarks).map(bookmark => {
-        const label = bookmark.getAttribute('label').replace('Interior_PrestigeSelection_', '');
-        return { label, value: label };
-    });
-
-    // Spinner - FORMAT : {NomSpinner}_{index} (index commence à 1 pour tri)
-    // Exemple : "PolishedAluminium_1", "MatteBlack_2"
-    const spinnerRaw = extractParameterOptions(xmlDoc, 'Exterior_Spinner', false);
-
-    // Fonction pour extraire le nom (sans index) : "PolishedAluminium_1" → "PolishedAluminium"
-    const formatSpinnerLabel = (rawLabel) => {
-        const parts = rawLabel.split('_');
-        // Si dernier segment est un chiffre pur, c'est l'index → le retirer
-        if (parts.length >= 2 && /^\d+$/.test(parts[parts.length - 1])) {
-            return parts.slice(0, -1).join('_'); // Tout sauf le dernier segment
-        }
-        // Pas d'index → retourner tel quel
-        return rawLabel;
-    };
-
-    // Fonction pour extraire l'index : "PolishedAluminium_1" → 1, "PolishedAluminium" → null
-    const extractSpinnerIndex = (rawLabel) => {
-        const parts = rawLabel.split('_');
-        // Si dernier segment est un chiffre pur, c'est l'index
-        if (parts.length >= 2 && /^\d+$/.test(parts[parts.length - 1])) {
-            return parseInt(parts[parts.length - 1], 10);
-        }
-        return null; // Pas d'index
-    };
-
-    // Mapper avec extraction de l'index
-    const spinnerWithIndex = spinnerRaw.map(opt => ({
-        label: formatSpinnerLabel(opt.label), // Label court pour affichage : "PolishedAluminium"
-        value: opt.value,                     // Valeur COMPLÈTE pour l'API : "PolishedAluminium-1"
-        index: extractSpinnerIndex(opt.label), // Index si présent, sinon null
-        rawLabel: opt.label                   // Label brut pour debug
-    }));
-
-    // Trier : par index si présent, sinon ordre d'apparition (garder l'ordre du XML)
-    const hasSpinnerIndex = spinnerWithIndex.some(opt => opt.index !== null);
-    if (hasSpinnerIndex) {
-        // Tri par index croissant (1, 2, 3, ...)
-        spinnerWithIndex.sort((a, b) => {
-            const indexA = a.index ?? Infinity; // Si pas d'index, mettre à la fin
-            const indexB = b.index ?? Infinity;
-            return indexA - indexB;
-        });
-    }
-    // Sinon : garder l'ordre d'apparition du XML (pas de tri alphabétique)
-
-    // Garder seulement label/value pour l'API finale
-    options.spinner = spinnerWithIndex.map(opt => ({
-        label: opt.label,
-        value: opt.value
-    }));
-
-    // US-051 : Logo TBM - FORMAT : {ColorName}_{HexCode}
-    // Exemple : "LogoBlack_#262626", "LogoRed_#A40000", "LogoWhite_#EFEFEF"
-    const logoTBMRaw = extractParameterOptions(xmlDoc, 'Exterior_Logo_TBM', false);
-    options.logoTBM = logoTBMRaw.map(opt => ({
-        label: opt.label.split('_')[0],  // "LogoBlack_#262626" → "LogoBlack"
-        value: opt.value                  // Valeur complète pour API : "Exterior_Logo_TBM.LogoBlack_#262626"
-    }));
-
-    // US-051 : Logo 9xx - FORMAT : {ColorName}_{HexCode}
-    // Exemple : "LogoBlack_#262626", "LogoRed_#A40000", "LogoWhite_#EFEFEF"
-    const logo9xxRaw = extractParameterOptions(xmlDoc, 'Exterior_Logo_9xx', false);
-    options.logo9xx = logo9xxRaw.map(opt => ({
-        label: opt.label.split('_')[0],  // "LogoRed_#A40000" → "LogoRed"
-        value: opt.value                  // Valeur complète pour API : "Exterior_Logo_9xx.LogoRed_#A40000"
-    }));
-
-    // Decor - FORMAT V0.9.2+ : {DecorName}_{Flight|Ground}_{index}
-    // Exemples : "Fjord_Flight_2", "Tarmac_Ground_5", "Studio_Ground_6"
-    // ⚠️ IMPORTANT : Supporte UNIQUEMENT les bases Production (V0.2+) avec paramètre "Decor"
-    // Les bases POC (V0.1) avec "POC Decor" ne sont PAS supportées
-    const decorRaw = extractParameterOptions(xmlDoc, 'Decor', false);
-
-    if (decorRaw.length === 0) {
-        console.warn('⚠️ Paramètre Decor non trouvé - Base POC (V0.1) non supportée');
-        options.decor = []; // Retourner vide pour les bases POC
-    } else {
-        // Mapper avec extraction de l'index (V0.9.2+)
-        const decorWithIndex = decorRaw.map(opt => ({
-            label: extractDecorName(opt.label),    // Label court pour affichage dropdown : "Fjord"
-            value: opt.value,                       // Valeur COMPLÈTE du XML pour l'API : "Fjord_Flight_2"
-            index: extractDecorIndex(opt.label),    // null si pas d'index (V0.2-V0.9.1)
-            rawLabel: opt.label                     // Label brut pour debug
-        }));
-
-        // Trier : par index si présent (V0.9.2+), sinon ordre d'apparition (garder l'ordre du XML)
-        const hasDecorIndex = decorWithIndex.some(opt => opt.index !== null);
-        if (hasDecorIndex) {
-            // V0.9.2+ : Tri par index croissant (1, 2, 3, ...)
-            decorWithIndex.sort((a, b) => {
-                const indexA = a.index ?? Infinity; // Si pas d'index, mettre à la fin
-                const indexB = b.index ?? Infinity;
-                return indexA - indexB;
-            });
-        }
-        // Sinon : garder l'ordre d'apparition du XML (pas de tri alphabétique)
-
-        // Garder seulement label/value pour l'API finale
-        options.decor = decorWithIndex.map(opt => ({
-            label: opt.label,
-            value: opt.value
-        }));
-    }
-
-    // Extraire les styles d'immatriculation
-    const stylesParam = xmlDoc.querySelector('Parameter[label="Exterior_RegistrationNumber_Style"]');
-    if (stylesParam) {
-        const styleValues = stylesParam.querySelectorAll('Value');
-        styleValues.forEach(value => {
-            const label = value.getAttribute('label');
-            if (label) {
-                // Séparer slanted (A-E) et straight (F-J)
-                if (label >= 'A' && label <= 'E') {
-                    options.styleSlanted.push(label);
-                } else if (label >= 'F' && label <= 'J') {
-                    options.styleStraight.push(label);
-                }
-            }
-        });
-    } else {
-        // Fallback si le Parameter n'existe pas dans le XML
-        console.warn('Parameter Exterior_RegistrationNumber_Style non trouvé, utilisation des valeurs hardcodées');
-        options.styleSlanted = ['A', 'B', 'C', 'D', 'E'];
-        options.styleStraight = ['F', 'G', 'H', 'I', 'J'];
-    }
-
-    // US-053/US-054 : Extraction des toggles depuis le XML
-    // SunGlass - ex: SunGlassON, SunGlassOFF
-    options.sunGlass = extractParameterOptions(xmlDoc, 'SunGlass', false);
-
-    // Tablet - ex: Open, Closed
-    options.tablet = extractParameterOptions(xmlDoc, 'Tablet', false);
-
-    // Door_pilot - ex: Open, Closed
-    options.doorPilot = extractParameterOptions(xmlDoc, 'Door_pilot', false);
-
-    // Door_passenger - ex: Open, Closed
-    options.doorPassenger = extractParameterOptions(xmlDoc, 'Door_passenger', false);
-
-    // Lighting_mood - ex: ON, OFF
-    options.moodLights = extractParameterOptions(xmlDoc, 'Lighting_mood', false);
-
-    // Lighting_Ceiling - ex: ON, OFF (variante Lighting_ceiling aussi possible)
-    let lightingCeilingOptions = extractParameterOptions(xmlDoc, 'Lighting_Ceiling', false);
-    if (lightingCeilingOptions.length === 0) {
-        lightingCeilingOptions = extractParameterOptions(xmlDoc, 'Lighting_ceiling', false);
-    }
-    options.lightingCeiling = lightingCeilingOptions;
-
-    return options;
 }
 
-// ======================================
-// Extraction options Intérieur
-// ======================================
-
 /**
- * Extrait les options disponibles pour les dropdowns intérieur depuis le XML
- * Retourne un objet avec les listes pour chaque dropdown
+ * Options des listes déroulantes intérieur, depuis le XML et le profil
  * @param {XMLDocument} xmlDoc - Le document XML de la database
- * @returns {Object} Objet contenant les listes d'options pour chaque dropdown
+ * @returns {Object} Options par clé de contrôle de la section intérieur, plus prestige
  */
 export function getInteriorOptionsFromXML(xmlDoc) {
-
-    const options = {
-        prestige: [],
-        carpet: extractParameterOptions(xmlDoc, 'Interior_Carpet'),
-        seatCovers: extractParameterOptions(xmlDoc, 'Interior_SeatCovers'),
-        tabletFinish: extractParameterOptions(xmlDoc, 'Interior_TabletFinish'),
-        seatbelts: extractParameterOptions(xmlDoc, 'Interior_Seatbelts'),
-        metalFinish: extractParameterOptions(xmlDoc, 'Interior_MetalFinish'),
-        upperSidePanel: extractParameterOptions(xmlDoc, 'Interior_UpperSidePanel'),
-        lowerSidePanel: extractParameterOptions(xmlDoc, 'Interior_LowerSidePanel'),
-        ultraSuedeRibbon: extractParameterOptions(xmlDoc, 'Interior_Ultra-SuedeRibbon'),
-        centralSeatMaterial: extractParameterOptions(xmlDoc, 'Interior_CentralSeatMaterial'),
-        stitching: extractParameterOptions(xmlDoc, 'Interior_Stitching') // US-036
+    return {
+        ...readOptionsForControls(xmlDoc, getControls('interior')),
+        prestige: readPresetOptions(xmlDoc)
     };
-
-    // Prestige - SPECIAL : Les prestiges sont des ConfigurationBookmark, pas des Parameters
-    const prestigeBookmarks = xmlDoc.querySelectorAll('ConfigurationBookmark[label^="Interior_PrestigeSelection_"]');
-    options.prestige = Array.from(prestigeBookmarks).map(bookmark => {
-        const label = bookmark.getAttribute('label').replace('Interior_PrestigeSelection_', '');
-        return { label, value: label };
-    });
-
-    return options;
 }
 
 /**
- * Parse le XML pour extraire la config intérieur d'un prestige
+ * Parse le signet d'un réglage d'ambiance : valeurs des contrôles qu'il remplit
  * @param {XMLDocument} xmlDoc - Le document XML parsé
- * @param {string} prestigeName - Nom du prestige (ex: "Oslo")
- * @returns {Object} Objet avec 10 propriétés : { carpet, seatCovers, tabletFinish, ... }
- * @throws {Error} Si le bookmark n'est pas trouvé
+ * @param {string} prestigeName - Nom du réglage
+ * @param {Object} [values] - Valeurs par clé de contrôle (état), pour le suffixe du signet
+ * @returns {Object} Valeurs par clé de contrôle
+ * @throws {Error} Si le signet n'est pas trouvé ou n'a pas de valeur
  */
-export function getInteriorPrestigeConfig(xmlDoc, prestigeName) {
-
-    const bookmarkLabel = `Interior_PrestigeSelection_${prestigeName}`;
-    const bookmark = xmlDoc.querySelector(`ConfigurationBookmark[label="${bookmarkLabel}"]`);
+export function getInteriorPrestigeConfig(xmlDoc, prestigeName, values = {}) {
+    const profile = requireProfile();
+    const bookmark = findPresetBookmark(xmlDoc, prestigeName, values);
 
     if (!bookmark) {
         throw new Error(`Prestige "${prestigeName}" introuvable dans le XML`);
@@ -784,70 +561,17 @@ export function getInteriorPrestigeConfig(xmlDoc, prestigeName) {
         throw new Error(`Prestige "${prestigeName}" sans valeur dans le XML`);
     }
 
-
-    // Parser la config string : Interior_Carpet.XXX/Interior_CentralSeatMaterial.YYY/...
-    const parts = value.split('/');
-    const config = {};
-
-    parts.forEach(part => {
-        if (part.startsWith('Interior_Carpet.')) {
-            config.carpet = part.replace('Interior_Carpet.', '');
-        } else if (part.startsWith('Interior_CentralSeatMaterial.')) {
-            config.centralSeatMaterial = part.replace('Interior_CentralSeatMaterial.', '');
-        } else if (part.startsWith('Interior_LowerSidePanel.')) {
-            config.lowerSidePanel = part.replace('Interior_LowerSidePanel.', '');
-        } else if (part.startsWith('Interior_MetalFinish.')) {
-            config.metalFinish = part.replace('Interior_MetalFinish.', '');
-        } else if (part.startsWith('Interior_PerforatedSeatOptions.')) {
-            config.perforatedSeatOptions = part.replace('Interior_PerforatedSeatOptions.', '');
-        } else if (part.startsWith('Interior_SeatCovers.')) {
-            config.seatCovers = part.replace('Interior_SeatCovers.', '');
-        } else if (part.startsWith('Interior_Seatbelts.')) {
-            config.seatbelts = part.replace('Interior_Seatbelts.', '');
-        } else if (part.startsWith('Interior_Stitching.')) { // US-036
-            config.stitching = part.replace('Interior_Stitching.', '');
-        } else if (part.startsWith('Interior_TabletFinish.')) {
-            config.tabletFinish = part.replace('Interior_TabletFinish.', '');
-        } else if (part.startsWith('Interior_Ultra-SuedeRibbon.')) {
-            config.ultraSuedeRibbon = part.replace('Interior_Ultra-SuedeRibbon.', '');
-        } else if (part.startsWith('Interior_UpperSidePanel.')) {
-            config.upperSidePanel = part.replace('Interior_UpperSidePanel.', '');
-        }
-    });
-
-    return config;
+    return parsePresetBookmark(profile, value);
 }
 
 /**
- * Déduit le prestige utilisé à partir des valeurs intérieur de la config par défaut
- * Compare les valeurs avec chaque bookmark prestige du XML
- *
+ * Déduit le réglage d'ambiance utilisé à partir des valeurs par défaut (clés `interiorPreset.matchOn`)
  * @param {XMLDocument} xmlDoc - Document XML
- * @param {Object} interiorConfig - Config intérieur parsée (carpet, seatCovers, etc.)
- * @returns {string|null} Nom du prestige trouvé ou null
+ * @param {Object} interiorConfig - Valeurs lues (clés de contrôles)
+ * @returns {string|null} Nom du réglage trouvé ou null
  */
 export function findPrestigeFromInteriorConfig(xmlDoc, interiorConfig) {
-    // Récupérer tous les bookmarks prestige
-    const prestigeBookmarks = xmlDoc.querySelectorAll('ConfigurationBookmark[label^="Interior_PrestigeSelection_"]');
-
-    for (const bookmark of prestigeBookmarks) {
-        const label = bookmark.getAttribute('label');
-        const prestigeName = label.replace('Interior_PrestigeSelection_', '');
-
-        try {
-            const prestigeConfig = getInteriorPrestigeConfig(xmlDoc, prestigeName);
-
-            // Comparer les valeurs clés (carpet et seatCovers suffisent généralement)
-            if (prestigeConfig.carpet === interiorConfig.carpet &&
-                prestigeConfig.seatCovers === interiorConfig.seatCovers) {
-                return prestigeName;
-            }
-        } catch (e) {
-            // Ignorer les erreurs de parsing
-        }
-    }
-
-    return null;
+    return findPresetFromConfig(requireProfile(), readPresetBookmarks(xmlDoc), interiorConfig);
 }
 
 // ======================================
@@ -961,24 +685,15 @@ export function parseColorString(colorStr) {
 }
 
 /**
- * Parse les valeurs d'un bookmark de schéma de peinture
- * Extrait les couleurs par défaut pour chaque zone depuis un bookmark
+ * Parse les valeurs d'un signet de schéma de peinture
+ * Extrait les couleurs par défaut pour chaque zone depuis un signet
  * @param {Document} xmlDoc - Le document XML
- * @param {string} schemeName - Nom du schéma (ex: "Zephir")
- * @returns {Object|null} Objet avec les couleurs par zone ou null si non trouvé
- * @example
- * {
- *   zoneA: "SocataWhite",
- *   zoneB: "MetallicRed",
- *   zoneC: "SocataWhite",
- *   zoneD: "MetallicRed",
- *   zoneAPlus: "SocataWhite"
- * }
+ * @param {string} schemeName - Nom court du schéma
+ * @returns {Object|null} Couleurs par clé de zone (ex : {zoneA: "SocataWhite", ...}) ou null si non trouvé
  */
 export function parsePaintSchemeBookmark(xmlDoc, schemeName) {
-
-    // Chercher le ConfigurationBookmark avec label="Exterior_{schemeName}"
-    const bookmarkLabel = `Exterior_${schemeName}`;
+    const profile = requireProfile();
+    const bookmarkLabel = `${profile.paint.bookmarkPrefix}${schemeName}`;
     let targetBookmark = null;
 
     // Parcourir tous les ConfigurationBookmark pour trouver le bon
@@ -995,85 +710,42 @@ export function parsePaintSchemeBookmark(xmlDoc, schemeName) {
         return null;
     }
 
-    // L'attribut value contient les zones séparées par /
-    // Format: Exterior_Colors_ZoneA+.{couleur}/Exterior_Colors_ZoneA.{couleur}/...
     const valueStr = targetBookmark.getAttribute('value');
     if (!valueStr) {
         console.warn(`⚠️ Bookmark "${bookmarkLabel}" sans attribut value`);
         return null;
     }
 
-
-    // Parser les parties
-    const parts = valueStr.split('/');
+    // Parser les parties "Paramètre de zone.{couleur}"
     const zones = {};
-
-    for (const part of parts) {
-        if (part.startsWith('Exterior_Colors_ZoneA+.')) {
-            const colorStr = part.replace('Exterior_Colors_ZoneA+.', '');
-            const parsedColor = parseColorString(colorStr);
-            zones.zoneAPlus = parsedColor ? parsedColor.name : colorStr.split('-')[0];
-        } else if (part.startsWith('Exterior_Colors_ZoneA.')) {
-            const colorStr = part.replace('Exterior_Colors_ZoneA.', '');
-            const parsedColor = parseColorString(colorStr);
-            zones.zoneA = parsedColor ? parsedColor.name : colorStr.split('-')[0];
-        } else if (part.startsWith('Exterior_Colors_ZoneB.')) {
-            const colorStr = part.replace('Exterior_Colors_ZoneB.', '');
-            const parsedColor = parseColorString(colorStr);
-            zones.zoneB = parsedColor ? parsedColor.name : colorStr.split('-')[0];
-        } else if (part.startsWith('Exterior_Colors_ZoneC.')) {
-            const colorStr = part.replace('Exterior_Colors_ZoneC.', '');
-            const parsedColor = parseColorString(colorStr);
-            zones.zoneC = parsedColor ? parsedColor.name : colorStr.split('-')[0];
-        } else if (part.startsWith('Exterior_Colors_ZoneD.')) {
-            const colorStr = part.replace('Exterior_Colors_ZoneD.', '');
-            const parsedColor = parseColorString(colorStr);
-            zones.zoneD = parsedColor ? parsedColor.name : colorStr.split('-')[0];
-        }
+    for (const part of valueStr.split('/')) {
+        const zone = (profile.colorZones || []).find((z) => part.startsWith(`${z.parameter}.`));
+        if (!zone) continue;
+        const colorStr = part.slice(zone.parameter.length + 1);
+        const parsedColor = parseColorString(colorStr);
+        zones[zone.key] = parsedColor ? parsedColor.name : colorStr.split('-')[0];
     }
 
     return zones;
 }
 
 /**
- * Récupère les listes de couleurs pour chaque zone depuis le XML
- * Zones: A, B, C, D, A+
- * @returns {Promise<Object>} Objet avec les listes de couleurs par zone
- * @example
- * {
- *   zoneA: [{name: "SocataWhite", htmlColor: "#D9D7C8", tag: "A+", ...}, ...],
- *   zoneB: [...],
- *   zoneC: [...],
- *   zoneD: [...],
- *   zoneAPlus: [...]
- * }
+ * Récupère les listes de couleurs pour chaque zone du profil depuis le XML
+ * @returns {Promise<Object>} Couleurs par clé de zone, ex : {zoneA: [{name, htmlColor, tag, ...}, ...], ...}
  */
 export async function getExteriorColorZones() {
     try {
+        const profile = requireProfile();
         const xmlDoc = await getDatabaseXML();
 
-        const zones = {
-            zoneA: [],
-            zoneB: [],
-            zoneC: [],
-            zoneD: [],
-            zoneAPlus: []
-        };
+        const zones = {};
+        (profile.colorZones || []).forEach((z) => { zones[z.key] = []; });
 
-        // Mapping des labels XML vers les clés de l'objet
-        const zoneLabels = {
-            'Exterior_Colors_ZoneA': 'zoneA',
-            'Exterior_Colors_ZoneB': 'zoneB',
-            'Exterior_Colors_ZoneC': 'zoneC',
-            'Exterior_Colors_ZoneD': 'zoneD',
-            'Exterior_Colors_ZoneA+': 'zoneAPlus'
-        };
-
-        for (const [xmlLabel, zoneKey] of Object.entries(zoneLabels)) {
+        for (const zone of profile.colorZones || []) {
             let param = null;
             const allParams = xmlDoc.querySelectorAll('Parameter');
             for (const p of allParams) {
-                if (p.getAttribute('label') === xmlLabel) {
+                if (p.getAttribute('label') === zone.parameter) {
                     param = p;
                     break;
                 }
@@ -1081,22 +753,13 @@ export async function getExteriorColorZones() {
 
             if (!param) continue;
 
-            const values = param.querySelectorAll('Value');
-
-            for (const value of values) {
+            for (const value of param.querySelectorAll('Value')) {
                 // Les couleurs sont dans l'attribut label, pas dans textContent !
                 const colorStr = value.getAttribute('label');
-
-                // Ignorer les valeurs sans attribut label
-                if (!colorStr) {
-                    continue;
-                }
+                if (!colorStr) continue;
 
                 const parsedColor = parseColorString(colorStr);
-
-                if (parsedColor) {
-                    zones[zoneKey].push(parsedColor);
-                }
+                if (parsedColor) zones[zone.key].push(parsedColor);
             }
         }
 
@@ -1113,142 +776,89 @@ export async function getExteriorColorZones() {
 // ======================================
 
 /**
+ * Contrôles dont une valeur renseignée mais invalide est remplacée (reprise du 005) ; les autres ne sont pas validés
+ */
+const REPLACED_IF_SET_AND_INVALID = ['doorPilot', 'doorPassenger', 'sunglass', 'tablet'];
+
+/**
+ * Remplace une valeur par la première option quand elle n'est pas dans la liste (liste non vide)
+ * @param {Object} validated - Configuration en cours de validation
+ * @param {string} key - Clé d'état
+ * @param {Array<{label: string, value: string}>} options - Options de la base
+ * @param {string[]} corrections - Messages de correction
+ * @param {string} label - Nom affiché dans le message
+ */
+function replaceByFirstOption(validated, key, options, corrections, label) {
+    if (options.length === 0 || options.find((o) => o.value === validated[key])) return;
+    corrections.push(`${label}: "${validated[key]}" invalide → "${options[0].value}"`);
+    validated[key] = options[0].value;
+}
+
+/**
+ * Valide une valeur renseignée : correspondance par valeur, puis par libellé, puis première option
+ * @param {Object} validated - Configuration en cours de validation
+ * @param {string} key - Clé d'état
+ * @param {Array<{label: string, value: string}>} options - Options de la base
+ * @param {string[]} corrections - Messages de correction
+ * @param {string} label - Nom affiché dans le message
+ */
+function replaceIfSetAndInvalid(validated, key, options, corrections, label) {
+    const currentValue = validated[key];
+    if (!currentValue || options.length === 0 || options.find((o) => o.value === currentValue)) return;
+    const matchByLabel = options.find((o) => o.label === currentValue);
+    const replacement = matchByLabel ? matchByLabel.value : options[0].value;
+    corrections.push(matchByLabel
+        ? `${label}: "${currentValue}" → "${replacement}" (match par label)`
+        : `${label}: "${currentValue}" invalide → "${replacement}"`);
+    validated[key] = replacement;
+}
+
+/**
  * Valide une configuration pour la base de données actuelle
- * Applique des fallbacks intelligents si des valeurs sont invalides
+ * Remplace par la première option les valeurs invalides ; une valeur de repli n'est plus imposée quand un
+ * paramètre manque (amendement A5) : l'absence est un écart du contrôle de compatibilité.
  * @param {Object} config - Configuration à valider
  * @returns {Promise<{config: Object, corrections: Array<string>}>} Config validée + corrections appliquées
  */
 export async function validateConfigForDatabase(config) {
-
+    const profile = requireProfile();
     const xmlDoc = await getDatabaseXML();
     const corrections = [];
     const validatedConfig = { ...config };
-
-    // 1. Valider version (960/980)
-    const versionOptions = getExteriorOptionsFromXML(xmlDoc).version || [];
-    if (!versionOptions || versionOptions.length === 0) {
-        // Parameter absent → Utiliser default
-        validatedConfig.version = '960';
-        corrections.push('version: Parameter absent → Default "960"');
-    } else if (!versionOptions.find(v => v.value === config.version)) {
-        validatedConfig.version = versionOptions[0].value;
-        corrections.push(`version: "${config.version}" invalide → "${versionOptions[0].value}"`);
-    }
-
-    // 2. Valider paintScheme
-    const paintSchemeOptions = getExteriorOptionsFromXML(xmlDoc).paintScheme || [];
-    if (!paintSchemeOptions || paintSchemeOptions.length === 0) {
-        // V0.1 : Seul "Zephir" disponible (fallback)
-        validatedConfig.paintScheme = 'Zephir';
-        corrections.push('paintScheme: Parameter absent → Default "Zephir"');
-    } else if (!paintSchemeOptions.find(s => s.value === config.paintScheme)) {
-        validatedConfig.paintScheme = paintSchemeOptions[0].value;
-        corrections.push(`paintScheme: "${config.paintScheme}" invalide → "${paintSchemeOptions[0].value}"`);
-    }
-
-    // 3. Valider prestige
-    const prestigeOptions = getInteriorOptionsFromXML(xmlDoc).prestige || [];
-
-    if (!prestigeOptions || prestigeOptions.length === 0) {
-        validatedConfig.prestige = 'Oslo';
-        corrections.push('prestige: Aucun disponible → Fallback "Oslo" (WARNING: peut échouer)');
-    } else if (!prestigeOptions.find(p => p.value === config.prestige)) {
-        validatedConfig.prestige = prestigeOptions[0].value;
-        corrections.push(`prestige: "${config.prestige}" invalide → "${prestigeOptions[0].value}"`);
-    }
-
-    // 4. Valider spinner
-    const spinnerOptions = getExteriorOptionsFromXML(xmlDoc).spinner || [];
-    if (!spinnerOptions || spinnerOptions.length === 0) {
-        validatedConfig.spinner = 'PolishedAluminium';
-        corrections.push('spinner: Parameter absent → Default "PolishedAluminium"');
-    } else if (!spinnerOptions.find(s => s.value === config.spinner)) {
-        validatedConfig.spinner = spinnerOptions[0].value;
-        corrections.push(`spinner: "${config.spinner}" invalide → "${spinnerOptions[0].value}"`);
-    }
-
-    // 5. Valider tous les autres parameters
-    const parameterMappings = {
-        'Decor': 'decor',
-        'Door_pilot': 'doorPilot',
-        'Door_passenger': 'doorPassenger',
-        'SunGlass': 'sunglass',
-        'Tablet': 'tablet',
-        'Position': 'position'
-    };
-
-    // IMPORTANT: Utiliser getExteriorOptionsFromXML() pour le Decor car il applique le formatting
-    // (retire _Ground et _Flight pour correspondre aux noms de camera groups)
     const exteriorOptions = getExteriorOptionsFromXML(xmlDoc);
 
-    for (const [xmlLabel, configKey] of Object.entries(parameterMappings)) {
-        const param = xmlDoc.querySelector(`Parameter[label="${xmlLabel}"]`);
+    // 1. Valeurs strictes : version, schéma de peinture, réglage d'ambiance, hélice
+    // Avec `bookmarkSuffix`, la liste dépend de l'avion et le réglage peut être vide : il n'est pas corrigé
+    const presetKey = profile.interiorPreset && !profile.interiorPreset.bookmarkSuffix && profile.interiorPreset.key;
+    const strict = [
+        ['version', exteriorOptions.version],
+        ['paintScheme', exteriorOptions.paintScheme],
+        [presetKey, exteriorOptions.prestige],
+        ['spinner', exteriorOptions.spinner]
+    ];
+    strict.forEach(([key, options]) => {
+        if (key) replaceByFirstOption(validatedConfig, key, options || [], corrections, key);
+    });
 
-        if (!param) {
-            // Parameter absent → Garder valeur par défaut
-            corrections.push(`${xmlLabel}: Parameter absent → Valeur ignorée dans payload`);
+    // 2. Décor et bascules : validés seulement si le paramètre existe dans la base
+    const decorParameter = profile.scene && profile.scene.decor && profile.scene.decor.parameter;
+    if (decorParameter) {
+        if (!xmlDoc.querySelector(`Parameter[label="${decorParameter}"]`)) {
+            corrections.push(`${decorParameter}: Parameter absent → Valeur ignorée dans payload`);
         } else {
-            // SPECIAL: Pour Decor, utiliser les options formatées
-            const options = (xmlLabel === 'Decor')
-                ? exteriorOptions.decor
-                : extractParameterOptions(xmlDoc, xmlLabel, false);
-
-            const currentValue = config[configKey];
-
-            if (currentValue && !options.find(o => o.value === currentValue)) {
-                // Match intelligent : chercher d'abord un match sur label (ex: "Studio" → "Studio_Ground_6")
-                const matchByLabel = options.find(o => o.label === currentValue);
-                if (matchByLabel) {
-                    validatedConfig[configKey] = matchByLabel.value;
-                    corrections.push(`${xmlLabel}: "${currentValue}" → "${matchByLabel.value}" (match par label)`);
-                } else {
-                    validatedConfig[configKey] = options[0].value;
-                    corrections.push(`${xmlLabel}: "${currentValue}" invalide → "${options[0].value}"`);
-                }
-            }
+            replaceIfSetAndInvalid(validatedConfig, 'decor', exteriorOptions.decor, corrections, decorParameter);
         }
     }
-
-    // 6. Valider parameters intérieur
-    const interiorMappings = {
-        'Interior_Stitching': 'interiorStitching',
-        'Interior_Carpet': 'interiorCarpet',
-        'Interior_CentralSeatMaterial': 'interiorCentralSeatMaterial',
-        'Interior_LowerSidePanel': 'interiorLowerSidePanel',
-        'Interior_MetalFinish': 'interiorMetalFinish',
-        'Interior_PerforatedSeatOptions': 'interiorPerforatedSeatOptions',
-        'Interior_SeatCovers': 'interiorSeatCovers',
-        'Interior_Seatbelts': 'interiorSeatbelts',
-        'Interior_TabletFinish': 'interiorTabletFinish',
-        'Interior_Ultra-SuedeRibbon': 'interiorUltraSuedeRibbon',
-        'Interior_UpperSidePanel': 'interiorUpperSidePanel'
-    };
-
-    for (const [xmlLabel, configKey] of Object.entries(interiorMappings)) {
-        const param = xmlDoc.querySelector(`Parameter[label="${xmlLabel}"]`);
-
-        if (!param) {
-            corrections.push(`${xmlLabel}: Parameter absent → Ignoré`);
+    REPLACED_IF_SET_AND_INVALID.forEach((key) => {
+        const control = getControls().find((c) => c.key === key);
+        if (!control) return;
+        const name = getEmittedName(control);
+        if (!hasControlParameter(xmlDoc, control)) {
+            corrections.push(`${name}: Parameter absent → Valeur ignorée dans payload`);
         } else {
-            const options = extractParameterOptions(xmlDoc, xmlLabel, false);
-            const currentValue = config[configKey];
-
-            if (currentValue && !options.find(o => o.value === currentValue)) {
-                // Match intelligent : chercher d'abord un match sur label (ex: "Studio" → "Studio_Ground_6")
-                const matchByLabel = options.find(o => o.label === currentValue);
-                if (matchByLabel) {
-                    validatedConfig[configKey] = matchByLabel.value;
-                    corrections.push(`${xmlLabel}: "${currentValue}" → "${matchByLabel.value}" (match par label)`);
-                } else {
-                    validatedConfig[configKey] = options[0].value;
-                    corrections.push(`${xmlLabel}: "${currentValue}" invalide → "${options[0].value}"`);
-                }
-            }
+            replaceIfSetAndInvalid(validatedConfig, key, exteriorOptions[key], corrections, name);
         }
-    }
-
-    // Corrections appliquées silencieusement (pas de log)
-    // Les corrections sont retournées dans l'objet pour gestion par le caller
+    });
 
     return { config: validatedConfig, corrections };
 }
@@ -1288,25 +898,13 @@ export async function getProductIdByName(productName) {
 }
 
 /**
- * US-049 [T049-2] : Récupère tous les noms de prestige disponibles
- * Parse tous les bookmarks Interior_PrestigeSelection_*
- * @returns {Promise<Array<string>>} Liste des noms de prestige (ex: ["Oslo", "London", ...])
+ * US-049 [T049-2] : Récupère tous les noms de réglages d'ambiance disponibles (signets de préfixe `interiorPreset.bookmarkPrefix`)
+ * @returns {Promise<Array<string>>} Noms des réglages
  */
 export async function getAllPrestigeNames() {
-
     try {
         const xmlDoc = await getDatabaseXML();
-        const bookmarks = xmlDoc.querySelectorAll('ConfigurationBookmark[label^="Interior_PrestigeSelection_"]');
-
-
-        const prestigeNames = Array.from(bookmarks).map(bookmark => {
-            const label = bookmark.getAttribute('label');
-            // Extraire le nom après "Interior_PrestigeSelection_"
-            return label.replace('Interior_PrestigeSelection_', '');
-        });
-
-        return prestigeNames;
-
+        return readPresetOptions(xmlDoc).map((option) => option.value);
     } catch (error) {
         console.error('❌ Erreur récupération noms prestige:', error);
         throw error;
@@ -1314,16 +912,16 @@ export async function getAllPrestigeNames() {
 }
 
 /**
- * US-049 [T049-4] : Parse le bookmark prestige et retourne les matériaux dans l'ordre
+ * US-049 [T049-4] : Parse le signet d'un réglage d'ambiance et retourne ses parties dans l'ordre du XML
  * @param {Document} xmlDoc - Document XML parsé
- * @param {string} prestigeName - Nom du prestige (ex: "Oslo")
- * @returns {Array<string>} Tableau ordonné des 10 matériaux complets
- * @throws {Error} Si le bookmark n'est pas trouvé
+ * @param {string} prestigeName - Nom du réglage
+ * @param {Object} [values] - Valeurs par clé de contrôle (état), pour le suffixe du signet
+ * @returns {Array<string>} Tableau ordonné des parties "Paramètre.Valeur"
+ * @throws {Error} Si le signet n'est pas trouvé
  */
-export function parsePrestigeBookmarkOrdered(xmlDoc, prestigeName) {
-
-    const bookmarkLabel = `Interior_PrestigeSelection_${prestigeName}`;
-    const bookmark = xmlDoc.querySelector(`ConfigurationBookmark[label="${bookmarkLabel}"]`);
+export function parsePrestigeBookmarkOrdered(xmlDoc, prestigeName, values = {}) {
+    const profile = requireProfile();
+    const bookmark = findPresetBookmark(xmlDoc, prestigeName, values);
 
     if (!bookmark) {
         throw new Error(`Bookmark prestige "${prestigeName}" introuvable dans le XML`);
@@ -1334,59 +932,39 @@ export function parsePrestigeBookmarkOrdered(xmlDoc, prestigeName) {
         throw new Error(`Bookmark prestige "${prestigeName}" sans valeur dans le XML`);
     }
 
-
-    // Parser la config string : Interior_Carpet.XXX/Interior_CentralSeatMaterial.YYY/...
-    // IMPORTANT : Garder l'ordre du bookmark XML
-    const materials = value.split('/').filter(m => m.trim().length > 0);
-
-    materials.forEach((mat, i) => {
-        const paramName = mat.split('.')[0];
-    });
-
-    return materials;
+    // IMPORTANT : Garder l'ordre du signet XML
+    const parts = value.split('/').filter(m => m.trim().length > 0);
+    return profile.interiorPreset.bookmarkSuffix ? parts.filter((part) => isPresetMemberPart(profile, part)) : parts;
 }
 
 // ======================================
-// PDF View : Récupération caméra dynamique
+// PDF View : Récupération des caméras
 // ======================================
 
 /**
- * Récupère l'ID de la 2ème caméra du groupe "Exterieur_DecorStudio" pour la vue PDF
- * Récupère la caméra nommée "402" (index 1)
- * @returns {Promise<string>} ID de la 2ème caméra du groupe Exterieur_DecorStudio
- * @throws {Error} Si le groupe n'existe pas ou n'a pas au moins 2 caméras
+ * Récupère l'ID de la caméra principale de la vue PDF (`views.pdf.mainCamera` : groupe par motif et indice)
+ * @returns {Promise<string>} ID de la caméra
+ * @throws {Error} Si le groupe n'existe pas ou n'a pas assez de caméras
  */
 export async function getPDFCameraId() {
     try {
+        const pdf = requireView('pdf');
+        const groupName = expandPattern(pdf.mainCamera.groupPattern, { decor: pdf.decor });
         const xmlDoc = await getDatabaseXML();
-        const groups = xmlDoc.querySelectorAll('Group');
+        const group = findGroupByName(xmlDoc.querySelectorAll('Group'), groupName);
 
-        // Rechercher le groupe "Exterieur_DecorStudio"
-        let studioGroup = null;
-        for (let group of groups) {
-            const groupName = group.getAttribute('name');
-            if (groupName === 'Exterieur_DecorStudio') {
-                studioGroup = group;
-                break;
-            }
+        if (!group) {
+            throw new Error(`Groupe caméra "${groupName}" introuvable dans le XML`);
         }
 
-        if (!studioGroup) {
-            throw new Error('Groupe caméra "Exterieur_DecorStudio" introuvable dans le XML');
+        const cameras = await getCameraListFromGroup(group.getAttribute('id'));
+        const minimum = getMinimumCameraCount([pdf.mainCamera.index]);
+
+        if (cameras.length < minimum) {
+            throw new Error(`Le groupe "${groupName}" doit contenir au moins ${minimum} caméras (trouvé: ${cameras.length})`);
         }
 
-        const groupId = studioGroup.getAttribute('id');
-
-        // Récupérer toutes les caméras du groupe
-        const cameras = await getCameraListFromGroup(groupId);
-
-        if (cameras.length < 2) {
-            throw new Error(`Le groupe "Exterieur_DecorStudio" doit contenir au moins 2 caméras (trouvé: ${cameras.length})`);
-        }
-
-        // Retourner la 2ème caméra (index 1) qui correspond à la caméra "402"
-        const secondCamera = cameras[1];
-        return secondCamera.id;
+        return cameras[pdf.mainCamera.index].id;
 
     } catch (error) {
         console.error('❌ Erreur récupération caméra PDF:', error);
@@ -1395,49 +973,28 @@ export async function getPDFCameraId() {
 }
 
 /**
- * Récupère les 3 dernières caméras du groupe "Overview" pour la mosaïque PDF
- * @returns {Promise<Array<Object>>} Array de 3 objets {id, name} des caméras 4, 5, 6
- * @throws {Error} Si le groupe n'existe pas ou n'a pas au moins 7 caméras
+ * Récupère les caméras de la mosaïque PDF (`views.pdf.group`, indices `views.pdf.cameraIndices`)
+ * @returns {Promise<Array<Object>>} Caméras {id, name, index, ...} aux indices demandés
+ * @throws {Error} Si le groupe n'existe pas ou n'a pas assez de caméras
  */
 export async function getPDFCameras() {
     try {
+        const pdf = requireView('pdf');
         const xmlDoc = await getDatabaseXML();
-        const groups = xmlDoc.querySelectorAll('Group');
+        const group = findGroupByName(xmlDoc.querySelectorAll('Group'), pdf.group);
 
-        // Rechercher le groupe "Overview"
-        let overviewGroup = null;
-        for (let group of groups) {
-            const groupName = group.getAttribute('name');
-            if (groupName === 'Overview') {
-                overviewGroup = group;
-                break;
-            }
+        if (!group) {
+            throw new Error(`Groupe caméra "${pdf.group}" introuvable dans le XML`);
         }
 
-        if (!overviewGroup) {
-            throw new Error('Groupe caméra "Overview" introuvable dans le XML');
+        const cameras = await getCameraListFromGroup(group.getAttribute('id'));
+        const minimum = getMinimumCameraCount(pdf.cameraIndices);
+
+        if (cameras.length < minimum) {
+            throw new Error(`Le groupe "${pdf.group}" doit contenir au moins ${minimum} caméras pour la mosaïque PDF (trouvé: ${cameras.length})`);
         }
 
-        const groupId = overviewGroup.getAttribute('id');
-
-        // Récupérer toutes les caméras du groupe
-        const cameras = await getCameraListFromGroup(groupId);
-
-        if (cameras.length < 7) {
-            throw new Error(`Le groupe "Overview" doit contenir au moins 7 caméras pour la mosaïque PDF (trouvé: ${cameras.length})`);
-        }
-
-        // Retourner les 3 dernières caméras (indices 4, 5, 6)
-        // Caméra 4 (index 4) : Principale 16:9
-        // Caméra 5 (index 5) : Secondaire 1:1 gauche
-        // Caméra 6 (index 6) : Secondaire 1:1 droite
-        const pdfCameras = [
-            cameras[4],  // 5ème caméra
-            cameras[5],  // 6ème caméra
-            cameras[6]   // 7ème caméra
-        ];
-
-        return pdfCameras;
+        return pickCameras(cameras, pdf.cameraIndices);
 
     } catch (error) {
         console.error('❌ Erreur récupération caméras PDF mosaïque:', error);

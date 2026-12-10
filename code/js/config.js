@@ -31,77 +31,31 @@ export const CHAR_WIDTHS = {
 
 export const SPACING = 0.05;
 
-// Styles de police d'immatriculation (liste fixe, ne change pas selon la base)
-export const STYLES_SLANTED = ["A", "B", "C", "D", "E"];
-export const STYLES_STRAIGHT = ["F", "G", "H", "I", "J"];
-
 // ======================================
 // Constantes UI
 // ======================================
 
 /**
- * Sélecteurs DOM utilisés dans l'application
+ * Sélecteurs DOM des éléments non générés (identifiants du 005, ADR-001 section 2.11).
+ * Les contrôles de paramètres sont générés depuis le profil et portent data-control="<clé>".
  */
 export const SELECTORS = {
-    // Contrôles
     CONTROLS_EXTERIOR: 'controls-exterior',
     CONTROLS_INTERIOR: 'controls-interior',
     SELECT_DATABASE: 'selectDatabase',
-    SELECT_VERSION: 'selectVersion',
-    SELECT_PAINT_SCHEME: 'selectPaintScheme',
-    SELECT_PRESTIGE: 'selectPrestige',
-    SELECT_DECOR: 'selectDecor',
-    SELECT_SPINNER: 'selectSpinner',
-    SELECT_STYLE: 'selectStyle',
-    RADIO_SLANTED: 'radioSlanted',
-    RADIO_STRAIGHT: 'radioStraight',
     INPUT_IMMAT: 'inputImmat',
     ERROR_IMMAT: 'errorImmat',
     BTN_SUBMIT_IMMAT: 'btnSubmitImmat',
 
-    // Vues
+    // Vues (attribut data-view)
     BTN_VIEW_EXTERIOR: 'btnViewExterior',
     BTN_VIEW_INTERIOR: 'btnViewInterior',
     BTN_VIEW_CONFIGURATION: 'btnViewConfiguration',
     BTN_VIEW_OVERVIEW: 'btnViewOverview',
-
-    // Zones de couleurs
-    SELECT_ZONE_A: 'selectZoneA',
-    SELECT_ZONE_B: 'selectZoneB',
-    SELECT_ZONE_C: 'selectZoneC',
-    SELECT_ZONE_D: 'selectZoneD',
-    SELECT_ZONE_A_PLUS: 'selectZoneAPlus',
-    SEARCH_ZONE_A: 'searchZoneA',
-    SEARCH_ZONE_B: 'searchZoneB',
-    SEARCH_ZONE_C: 'searchZoneC',
-    SEARCH_ZONE_D: 'searchZoneD',
-    SEARCH_ZONE_A_PLUS: 'searchZoneAPlus',
-
-    // Intérieur
-    CARPET: 'carpet',
-    SEAT_COVERS: 'seat-covers',
-    TABLET_FINISH: 'tablet-finish',
-    SEATBELTS: 'seatbelts',
-    METAL_FINISH: 'metal-finish',
-    UPPER_SIDE_PANEL: 'upper-side-panel',
-    LOWER_SIDE_PANEL: 'lower-side-panel',
-    ULTRA_SUEDE_RIBBON: 'ultra-suede-ribbon',
-    STITCHING: 'stitching',
-    BTN_CENTRAL_SEAT_SUEDE: 'btnCentralSeatSuede',
-    BTN_CENTRAL_SEAT_CUIR: 'btnCentralSeatCuir',
-
-    // Toggle buttons
-    BTN_SUNGLASS_OFF: 'btnSunGlassOFF',
-    BTN_SUNGLASS_ON: 'btnSunGlassON',
-    BTN_TABLET_CLOSED: 'btnTabletClosed',
-    BTN_TABLET_OPEN: 'btnTabletOpen',
-    BTN_DOOR_PILOT_CLOSED: 'btnDoorPilotClosed',
-    BTN_DOOR_PILOT_OPEN: 'btnDoorPilotOpen',
-    BTN_DOOR_PASSENGER_CLOSED: 'btnDoorPassengerClosed',
-    BTN_DOOR_PASSENGER_OPEN: 'btnDoorPassengerOpen',
+    BTN_VIEW_PDF: 'btnViewPDF',
 
     // Actions
-    ACTIONS_EXTERIOR: 'actions-exterior',
+    ACTIONS_COMMON: 'actions-common',
     ACTIONS_INTERIOR: 'actions-interior',
     BTN_DOWNLOAD_JSON: 'btnDownloadJSON',
     BTN_BULK_DOWNLOAD: 'btnBulkDownload',
@@ -121,7 +75,7 @@ export const ERROR_MESSAGES = {
     GENERAL_ERROR: 'Une erreur est survenue lors de la génération du rendu.',
     NO_DATABASE: 'Aucune base disponible',
     DATABASE_LOAD_ERROR: 'Impossible de charger les bases de données. Vérifiez votre connexion.',
-    PRESTIGE_LOAD_ERROR: 'Erreur lors du chargement du prestige',
+    PRESTIGE_LOAD_ERROR: 'Erreur lors du chargement du réglage d\'ambiance',
     COLOR_ZONE_ERROR: 'Erreur lors de l\'initialisation des zones de couleurs'
 };
 
@@ -149,28 +103,3 @@ export const HTTP_STATUS = {
     NOT_FOUND: 404,
     SERVER_ERROR: 500
 };
-
-// ======================================
-// Utilitaires
-// ======================================
-
-/**
- * Retourne le nom complet de l'avion pour le filigrane Overview
- * @param {string} version - Version de l'avion (ex: "960", "980")
- * @returns {string} Nom complet ("TBM 960", "TBM 980") ou "???"
- */
-export function getAirplaneType(version) {
-    if (!version || typeof version !== 'string') {
-        console.warn('getAirplaneType: version invalide ou manquante');
-        return '???';
-    }
-
-    if (version.includes('960')) {
-        return version.includes('TBM') ? version : 'TBM 960';
-    } else if (version.includes('980')) {
-        return version.includes('TBM') ? version : 'TBM 980';
-    } else {
-        console.warn(`getAirplaneType: Type d'avion inconnu pour version "${version}"`);
-        return '???';
-    }
-}

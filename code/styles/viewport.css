@@ -100,7 +100,8 @@
    ======================================== */
 
 .viewport-error {
-    position: absolute;
+    /* fixed : la zone d'affichage peut avoir une largeur nulle (aucun rendu), le message doit rester visible (B1) */
+    position: fixed;
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);

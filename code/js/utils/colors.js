@@ -7,7 +7,7 @@
  *              de peinture sélectionné.
  */
 
-import { STYLES_SLANTED } from '../config.js';
+import { requireProfile } from '../profile/profile-store.js';
 
 // ======================================
 // US-007 : Gestion des couleurs et matériaux
@@ -31,16 +31,14 @@ export function parseColorsFromConfig(fullConfigStr) {
 
     const colorMap = {};
     const parts = fullConfigStr.split('/');
+    const zones = requireProfile().colorZones || [];
 
     for (const part of parts) {
-        if (part.startsWith('Exterior_Colors_Zone')) {
+        // Une partie "Paramètre de zone.{couleurs}" : la clé est la lettre de la zone (A pour A+ comme pour A)
+        const zone = zones.find(z => part.split('.')[0] === z.parameter);
+        if (zone) {
             try {
-                // Extraire le numéro de zone
-                // Ex: "Exterior_Colors_Zone1.#FFFFFF-#000000" -> zoneKey = "1"
-                const zoneKey = part
-                    .split('.')[0]                      // "Exterior_Colors_Zone1"
-                    .replace('Exterior_Colors_Zone', '') // "1"
-                    .replace('+', '');                   // Enlever les "+" éventuels
+                const zoneKey = zone.letter;
 
                 // Extraire les valeurs (couleurs hex)
                 // Ex: ".#FFFFFF-#000000" -> values = ["#FFFFFF", "#000000"]
@@ -64,6 +62,26 @@ export function parseColorsFromConfig(fullConfigStr) {
     }
 
     return colorMap;
+}
+
+/**
+ * @param {string} styleLetter - Lettre du style
+ * @returns {boolean} true si le style est dans la liste des polices penchées du profil
+ */
+function isSlantedStyle(styleLetter) {
+    return requireProfile().registration.styles.slanted.includes(styleLetter);
+}
+
+/**
+ * Rang d'un style dans sa liste du profil (penchés, puis droits) ; 0 si le style est inconnu
+ * @param {string} styleLetter - Lettre du style
+ * @returns {number}
+ */
+function getStyleRank(styleLetter) {
+    if (typeof styleLetter !== 'string') return NaN;
+    const styles = requireProfile().registration.styles;
+    const rank = styles.slanted.includes(styleLetter) ? styles.slanted.indexOf(styleLetter) : styles.straight.indexOf(styleLetter);
+    return rank < 0 ? 0 : rank;
 }
 
 /**
@@ -116,13 +134,8 @@ export function resolveLetterColors(styleLetter, paintSchemeConfigPart, colorMap
             return { primaryColor: "#000000", secondaryColor: "#FFFFFF", hasLayer1: true };
         }
 
-        // Mapping correct : A-E -> 0-4 (slanted), F-J -> 0-4 (straight)
-        let styleIdx;
-        if (styleLetter <= 'E') {
-            styleIdx = styleLetter.charCodeAt(0) - 'A'.charCodeAt(0); // A=0, B=1, C=2, D=3, E=4
-        } else {
-            styleIdx = styleLetter.charCodeAt(0) - 'F'.charCodeAt(0); // F=0, G=1, H=2, I=3, J=4
-        }
+        // Mapping : rang du style dans sa liste (penchés puis droits, registration.styles du profil), 0 à 4
+        let styleIdx = getStyleRank(styleLetter);
 
 
         if (styleIdx < 0 || styleIdx >= 5) {
@@ -187,7 +200,7 @@ export function resolveLetterColors(styleLetter, paintSchemeConfigPart, colorMap
 export function generateMaterials(immatString, styleLetter) {
 
     const materialsList = [];
-    const isSlanted = STYLES_SLANTED.includes(styleLetter);
+    const isSlanted = isSlantedStyle(styleLetter);
 
     for (let index = 0; index < immatString.length; index++) {
         const char = immatString[index];
@@ -250,7 +263,7 @@ export function generateMaterialMultiLayers(immatString, styleLetter, primaryCol
 
     const multiLayersList = [];
     const processedChars = new Set();
-    const isSlanted = STYLES_SLANTED.includes(styleLetter);
+    const isSlanted = isSlantedStyle(styleLetter);
 
     for (const char of immatString) {
         // Éviter les doublons (si une lettre apparaît plusieurs fois)
@@ -355,26 +368,4 @@ export function generateMaterialsAndColors(immatString, styleLetter, fullConfigS
         materialMultiLayers,
         colors: { primaryColor, secondaryColor, hasLayer1 } // Pour debug
     };
-}
-
-// ======================================
-// FONCTION DE TEST (DÉVELOPPEMENT)
-// ======================================
-
-/**
- * Teste les fonctions de gestion des couleurs
- * Pour tester : Appeler testColors() dans la console
- */
-export function testColors() {
-
-    // Config de test (simulée) - avec zone "0" pour tester le Layer 1 conditionnel
-    const testConfig = "Version.960/Exterior_PaintScheme.Zephir_B-0_B-D_B-D_B-D_B-D/Exterior_Colors_ZoneB.#c6c7c8-#C4C5C6/Exterior_Colors_ZoneD.#dcdcd7-#D9D7C8";
-
-    const paintSchemePart = "Exterior_PaintScheme.Zephir_B-0_B-D_B-D_B-D_B-D";
-
-    const resultA = generateMaterialsAndColors("N960TB", "A", testConfig, paintSchemePart);
-
-    const resultF = generateMaterialsAndColors("N960TB", "F", testConfig, paintSchemePart);
-
-    return { resultA, resultF };
 }

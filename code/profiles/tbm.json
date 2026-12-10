@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "id": "tbm",
+  "label": "TBM 960 / 980",
+  "description": "Profil de la famille TBM 960 / 980. Noms relus sur le XML de DAHER_TBM_V0.9.N le 25/11/2026. Reproduit le 005 (CR-1), y compris ses défauts listés dans sprints/sprint-001/defauts-005.md.",
+  "detect": {
+    "parameters": ["Exterior_PaintScheme", "Interior_PerforatedSeatOptions"],
+    "bookmarkPrefixes": ["Interior_PrestigeSelection_"]
+  },
+  "labels": {
+    "airplaneName": [
+      { "versionContains": "960", "name": "TBM 960" },
+      { "versionContains": "980", "name": "TBM 980" },
+      { "default": "TBM 960" }
+    ],
+    "defaultRegistration": [
+      { "versionContains": "960", "value": "N960TB" },
+      { "versionContains": "980", "value": "N980TB" }
+    ]
+  },
+  "controls": [
+    { "key": "version", "parameter": "Version", "section": "exterior", "group": "Avion", "widget": "select", "label": "Modèle", "onChange": "defaultRegistrationFromVersion" },
+    { "key": "spinner", "parameter": "Exterior_Spinner", "section": "exterior", "group": "Hélice", "widget": "select", "label": "Finition", "format": "spinner" },
+    { "key": "logoTBM", "parameter": "Exterior_Logo_TBM", "section": "exterior", "group": "Logo TBM", "widget": "select", "label": "Couleur", "format": "beforeUnderscore", "optional": true },
+    { "key": "logo9xx", "parameter": "Exterior_Logo_9xx", "section": "exterior", "group": "Logo 9xx", "widget": "select", "label": "Couleur", "format": "beforeUnderscore", "optional": true },
+
+    { "key": "doorPilot", "parameter": "Door_pilot", "section": "common", "widget": "toggle", "label": "Porte pilote", "fallback": "Closed",
+      "values": { "off": "Closed", "on": "Open", "offLabel": "Fermée", "onLabel": "Ouverte" } },
+    { "key": "doorPassenger", "parameter": "Door_passenger", "section": "common", "widget": "toggle", "label": "Porte passager", "fallback": "Closed",
+      "values": { "off": "Closed", "on": "Open", "offLabel": "Fermée", "onLabel": "Ouverte" } },
+
+    { "key": "sunglass", "parameter": ["SunGlass", "Sun glass"], "section": "interior", "widget": "toggle", "label": "Volet Hublots", "fallback": "SunGlassOFF",
+      "values": { "off": "SunGlassOFF", "on": "SunGlassON", "offLabel": "OFF", "onLabel": "ON" } },
+    { "key": "tablet", "parameter": "Tablet", "section": "interior", "widget": "toggle", "label": "Tablette", "fallback": "Closed", "optional": true,
+      "values": { "off": "Closed", "on": "Open", "offLabel": "Fermée", "onLabel": "Ouverte" } },
+    { "key": "moodLights", "parameter": ["Lighting_mood", "Mood_Lights", "MoodLights"], "section": "interior", "widget": "toggle", "label": "Mood Lights", "fallback": "Lighting_Mood_OFF", "optional": true,
+      "values": { "off": "Lighting_Mood_OFF", "on": "Lighting_Mood_ON", "offLabel": "OFF", "onLabel": "ON" } },
+    { "key": "lightingCeiling", "parameter": ["Lighting_Ceiling", "Lighting_ceiling"], "section": "interior", "widget": "toggle", "label": "Éclairage Plafond", "fallback": "Lighting_Ceiling_OFF", "optional": true,
+      "values": { "off": "Lighting_Ceiling_OFF", "on": "Lighting_Ceiling_ON", "offLabel": "OFF", "onLabel": "ON" } },
+
+    { "key": "seatCovers", "parameter": "Interior_SeatCovers", "section": "interior", "group": "Sièges", "widget": "select", "label": "Cuir des sièges", "format": "humanize", "presetMember": true },
+    { "key": "ultraSuedeRibbon", "parameter": "Interior_Ultra-SuedeRibbon", "section": "interior", "group": "Sièges", "widget": "select", "label": "Ruban Ultra-Suede", "format": "humanize", "presetMember": true },
+    { "key": "stitching", "parameter": "Interior_Stitching", "section": "interior", "group": "Sièges", "widget": "select", "label": "Stitching", "format": "humanize", "presetMember": true },
+    { "key": "centralSeatMaterial", "parameter": "Interior_CentralSeatMaterial", "section": "interior", "group": "Sièges", "widget": "toggle", "label": "Matériau central", "presetMember": true,
+      "values": { "off": "Leather_Premium", "on": "Ultra-Suede_Premium", "offLabel": "Cuir", "onLabel": "Suede" } },
+    { "key": "perforatedSeatOptions", "parameter": "Interior_PerforatedSeatOptions", "section": "interior", "group": "Sièges", "widget": "radio", "label": "Perforation des sièges", "presetMember": true,
+      "values": { "off": "NoSeatPerforation_Premium", "on": "SeatCenterPerforation_Premium", "offLabel": "OFF", "onLabel": "ON" } },
+    { "key": "seatbelts", "parameter": "Interior_Seatbelts", "section": "interior", "group": "Sièges", "widget": "select", "label": "Ceintures", "format": "humanize", "presetMember": true },
+
+    { "key": "carpet", "parameter": "Interior_Carpet", "section": "interior", "group": "Matériaux", "widget": "select", "label": "Tapis", "format": "humanize", "presetMember": true },
+    { "key": "tabletFinish", "parameter": "Interior_TabletFinish", "section": "interior", "group": "Matériaux", "widget": "select", "label": "Bois tablette", "format": "humanize", "presetMember": true },
+    { "key": "metalFinish", "parameter": "Interior_MetalFinish", "section": "interior", "group": "Matériaux", "widget": "select", "label": "Finition métal", "format": "humanize", "presetMember": true },
+    { "key": "upperSidePanel", "parameter": "Interior_UpperSidePanel", "section": "interior", "group": "Matériaux", "widget": "select", "label": "Panneau supérieur", "format": "humanize", "presetMember": true },
+    { "key": "lowerSidePanel", "parameter": "Interior_LowerSidePanel", "section": "interior", "group": "Matériaux", "widget": "select", "label": "Panneau inférieur", "format": "humanize", "presetMember": true }
+  ],
+  "colorZones": [
+    { "key": "zoneA", "parameter": "Exterior_Colors_ZoneA", "label": "Zone A", "letter": "A", "hotspotNames": ["Zone A", "ZONE A"] },
+    { "key": "zoneB", "parameter": "Exterior_Colors_ZoneB", "label": "Zone B", "letter": "B", "hotspotNames": ["Zone B", "ZONE B"] },
+    { "key": "zoneC", "parameter": "Exterior_Colors_ZoneC", "label": "Zone C", "letter": "C", "hotspotNames": ["Zone C", "ZONE C"] },
+    { "key": "zoneD", "parameter": "Exterior_Colors_ZoneD", "label": "Zone D", "letter": "D", "hotspotNames": ["Zone D", "ZONE D"] },
+    { "key": "zoneAPlus", "parameter": "Exterior_Colors_ZoneA+", "label": "Zone A+", "letter": "A", "filterTag": "A+",
+      "hotspotNames": ["Zone A+", "Zone A+ (WINGS)", "ZONE A+"], "link": { "follows": "zoneA", "when": { "colorTag": "A+" } } }
+  ],
+  "paint": {
+    "parameter": "Exterior_PaintScheme",
+    "bookmarkPrefix": "Exterior_",
+    "mechanism": "tbmPairs",
+    "zoneEmitOrder": ["zoneAPlus", "zoneA", "zoneB", "zoneC", "zoneD"]
+  },
+  "interiorPreset": {
+    "key": "prestige",
+    "label": "Prestige",
+    "fieldLabel": "Collection",
+    "bookmarkPrefix": "Interior_PrestigeSelection_",
+    "apply": "fillMembers",
+    "sendParameter": false,
+    "parameter": "Interior_PrestigeSelection",
+    "matchOn": ["carpet", "seatCovers"]
+  },
+  "scene": {
+    "decor": { "parameter": "Decor", "format": "decor" },
+    "position": { "parameter": "Position", "interiorValue": "Interieur" },
+    "backplate": { "parameter": "InterieurBackplate", "on": "ON", "off": "OFF", "onWhen": { "view": "interior", "decors": ["Tarmac", "Onirique"] } }
+  },
+  "registration": {
+    "styleParameter": "Exterior_RegistrationNumber_Style",
+    "mechanism": "tbmAnchors",
+    "styles": { "slanted": ["A", "B", "C", "D", "E"], "straight": ["F", "G", "H", "I", "J"] },
+    "defaultFontType": "slanted"
+  },
+  "views": {
+    "exterior": { "groupPattern": "Exterieur_Decor{decor}", "groupContains": "Decor{decor}", "fallbackGroup": "Exterieur" },
+    "interior": { "group": "Interieur" },
+    "configuration": {
+      "group": "Configuration",
+      "decor": "Studio",
+      "registrationCameraPattern": "RegistrationNumber_{paintScheme}",
+      "presetCamera": "PrestigeSelection",
+      "presetProduct": "PresetThumbnail",
+      "decorCameraPrefix": "Decor"
+    },
+    "overview": { "group": "Overview", "mainIndex": 0, "secondaryIndices": [1, 2, 3] },
+    "pdf": {
+      "group": "Overview",
+      "cameraIndices": [4, 5, 6],
+      "decor": "Studio",
+      "mainCamera": { "groupPattern": "Exterieur_Decor{decor}", "index": 1 },
+      "hotspotsFile": "data/pdf-hotspots.json",
+      "defaultPaintScheme": "Tehuano"
+    }
+  },
+  "configuration": {
+    "order": [
+      "version", "paint", "carpet", "centralSeatMaterial", "lowerSidePanel", "metalFinish", "perforatedSeatOptions",
+      "seatCovers", "seatbelts", "stitching", "tabletFinish", "ultraSuedeRibbon", "upperSidePanel",
+      "decor", "position", "spinner", "logoTBM", "logo9xx", "sunglass", "tablet", "moodLights", "lightingCeiling",
+      "doorPilot", "doorPassenger", "registrationStyle", "backplate"
+    ]
+  },
+  "ignored": ["Exterior_RegistrationNumber_Font", "Exterior_RegistrationNumber_Material", "StorageAndOptions_*"]
+}

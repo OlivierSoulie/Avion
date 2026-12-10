@@ -172,11 +172,18 @@ function updateFullscreenImage() {
     // Mettre à jour les métadonnées
     const meta = currentMetadata[currentIndex];
     if (meta && (meta.groupName || meta.cameraName || meta.cameraId)) {
-        metadata.innerHTML = `
-            ${meta.groupName ? `<div><strong>Groupe:</strong> ${meta.groupName}</div>` : ''}
-            ${meta.cameraName ? `<div><strong>Caméra:</strong> ${meta.cameraName}</div>` : ''}
-            ${meta.cameraId ? `<div><strong>ID:</strong> ${meta.cameraId}</div>` : ''}
-        `;
+        const lines = [
+            ['Groupe:', meta.groupName],
+            ['Caméra:', meta.cameraName],
+            ['ID:', meta.cameraId]
+        ].filter(([, value]) => value).map(([title, value]) => {
+            const row = document.createElement('div');
+            const strong = document.createElement('strong');
+            strong.textContent = title;
+            row.append(strong, document.createTextNode(` ${value}`));
+            return row;
+        });
+        metadata.replaceChildren(...lines);
         metadata.style.display = 'block';
     } else {
         metadata.style.display = 'none';

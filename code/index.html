@@ -30,7 +30,7 @@
             </button>
             <div class="header-text">
                 <h1>Configurateur Technique TEST Lumiscaphe</h1>
-                <p class="app-subtitle">Plateforme de test et validation technique</p>
+                <p class="app-subtitle">Plateforme de test et validation technique <span id="profileInfo" class="profile-info"></span></p>
             </div>
             <button id="configSchemaBtn" class="config-schema-btn" aria-label="Documentation XML">
                 📚 Documentation
@@ -181,7 +181,7 @@
                     <div class="overview-mosaic hidden" id="overviewMosaic">
                         <!-- Image principale avec filigrane -->
                         <div class="overview-main-image-wrapper" id="overviewMainWrapper">
-                            <div class="airplane-type-watermark" id="airplaneTypeWatermark">960</div>
+                            <div class="airplane-type-watermark" id="airplaneTypeWatermark"></div>
                             <img id="overviewImageA" class="overview-main-image" alt="Overview principal" />
                             <!-- Bouton download et checkbox ajoutés dynamiquement -->
                         </div>
@@ -195,59 +195,12 @@
 
                 <!-- Actions contextuelles sous la mosaïque -->
                 <div class="viewport-actions-panel">
-                    <!-- Actions COMMUNES : Décor + Portes (visibles en Extérieur ET Intérieur) -->
-                    <div id="actions-common" class="actions-section">
-                        <div class="form-group">
-                            <label for="selectDecor">Décor</label>
-                            <select id="selectDecor" name="decor" class="form-control"></select>
-                        </div>
-                        <div class="form-group">
-                            <label>Porte pilote</label>
-                            <div class="toggle-group">
-                                <button type="button" class="toggle-btn active" id="btnDoorPilotClosed" data-value="Closed">Fermée</button>
-                                <button type="button" class="toggle-btn" id="btnDoorPilotOpen" data-value="Open">Ouverte</button>
-                            </div>
-                        </div>
-                        <div class="form-group">
-                            <label>Porte passager</label>
-                            <div class="toggle-group">
-                                <button type="button" class="toggle-btn active" id="btnDoorPassengerClosed" data-value="Closed">Fermée</button>
-                                <button type="button" class="toggle-btn" id="btnDoorPassengerOpen" data-value="Open">Ouverte</button>
-                            </div>
-                        </div>
-                    </div>
+                    <!-- Actions COMMUNES (visibles en Extérieur ET Intérieur) : construites depuis le profil
+                         (décor + contrôles de la section "common"), voir js/ui/controls/ -->
+                    <div id="actions-common" class="actions-section"></div>
 
-                    <!-- Actions INTÉRIEUR uniquement : Accessoires spécifiques à la vue intérieure -->
-                    <div id="actions-interior" class="actions-section" style="display: none;">
-                        <div class="form-group">
-                            <label>Volet Hublots</label>
-                            <div class="toggle-group">
-                                <button type="button" class="toggle-btn active" id="btnSunGlassOFF" data-value="SunGlassOFF">OFF</button>
-                                <button type="button" class="toggle-btn" id="btnSunGlassON" data-value="SunGlassON">ON</button>
-                            </div>
-                        </div>
-                        <div class="form-group">
-                            <label>Tablette</label>
-                            <div class="toggle-group">
-                                <button type="button" class="toggle-btn active" id="btnTabletClosed" data-value="Closed">Fermée</button>
-                                <button type="button" class="toggle-btn" id="btnTabletOpen" data-value="Open">Ouverte</button>
-                            </div>
-                        </div>
-                        <div class="form-group">
-                            <label>Mood Lights</label>
-                            <div class="toggle-group">
-                                <button type="button" class="toggle-btn active" id="btnMoodLightsOFF" data-value="OFF">OFF</button>
-                                <button type="button" class="toggle-btn" id="btnMoodLightsON" data-value="ON">ON</button>
-                            </div>
-                        </div>
-                        <div class="form-group" id="lightingCeilingGroup" style="display: none;">
-                            <label>Éclairage Plafond</label>
-                            <div class="toggle-group">
-                                <button type="button" class="toggle-btn active" id="btnLightingCeilingOFF" data-value="OFF">OFF</button>
-                                <button type="button" class="toggle-btn" id="btnLightingCeilingON" data-value="ON">ON</button>
-                            </div>
-                        </div>
-                    </div>
+                    <!-- Actions INTÉRIEUR uniquement : contrôles de la section "interior" sans groupe, construits depuis le profil -->
+                    <div id="actions-interior" class="actions-section" style="display: none;"></div>
                 </div>
             </div>
         </section>
@@ -256,293 +209,13 @@
         <aside class="controls-section" id="controlsSection">
             <div class="controls-container">
                 <!-- US-028 : Affichage conditionnel selon vue (Extérieur / Intérieur) -->
+                <!-- Les accordéons sont construits depuis le profil de la base (js/ui/controls/) -->
 
                 <!-- SECTION EXTÉRIEUR (visible par défaut) -->
-                <div id="controls-exterior" class="controls-view-section">
-                    <!-- Accordéon Extérieur -->
-
-                    <!-- 1. Avion -->
-                    <div class="accordion-section active">
-                        <div class="accordion-header">
-                            <span>Avion</span>
-                            <span class="accordion-icon">▼</span>
-                        </div>
-                        <div class="accordion-content">
-                            <div class="form-group">
-                                <label for="selectVersion">Modèle</label>
-                                <select id="selectVersion" name="version" class="form-control"></select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 2. Peinture -->
-                    <div class="accordion-section">
-                        <div class="accordion-header">
-                            <span>Peinture</span>
-                            <span class="accordion-icon">▼</span>
-                        </div>
-                        <div class="accordion-content">
-                            <div class="form-group">
-                                <label for="selectPaintScheme">Schéma</label>
-                                <select id="selectPaintScheme" name="paintScheme" class="form-control"></select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 3. Zones Personnalisées -->
-                    <div class="accordion-section">
-                        <div class="accordion-header">
-                            <span>Zones Personnalisées</span>
-                            <span class="accordion-icon">▼</span>
-                        </div>
-                        <div class="accordion-content">
-                            <!-- Zone A -->
-                            <div class="form-group">
-                                <label for="selectZoneA">Zone A</label>
-                                <input
-                                    type="text"
-                                    id="searchZoneA"
-                                    class="form-control search-input"
-                                    placeholder="Rechercher..."
-                                    autocomplete="off"
-                                >
-                                <select id="selectZoneA" name="zoneA" class="form-control"></select>
-                            </div>
-
-                            <!-- Zone B -->
-                            <div class="form-group">
-                                <label for="selectZoneB">Zone B</label>
-                                <input
-                                    type="text"
-                                    id="searchZoneB"
-                                    class="form-control search-input"
-                                    placeholder="Rechercher..."
-                                    autocomplete="off"
-                                >
-                                <select id="selectZoneB" name="zoneB" class="form-control"></select>
-                            </div>
-
-                            <!-- Zone C -->
-                            <div class="form-group">
-                                <label for="selectZoneC">Zone C</label>
-                                <input
-                                    type="text"
-                                    id="searchZoneC"
-                                    class="form-control search-input"
-                                    placeholder="Rechercher..."
-                                    autocomplete="off"
-                                >
-                                <select id="selectZoneC" name="zoneC" class="form-control"></select>
-                            </div>
-
-                            <!-- Zone D -->
-                            <div class="form-group">
-                                <label for="selectZoneD">Zone D</label>
-                                <input
-                                    type="text"
-                                    id="searchZoneD"
-                                    class="form-control search-input"
-                                    placeholder="Rechercher..."
-                                    autocomplete="off"
-                                >
-                                <select id="selectZoneD" name="zoneD" class="form-control"></select>
-                            </div>
-
-                            <!-- Zone A+ -->
-                            <div class="form-group">
-                                <label for="selectZoneAPlus">Zone A+</label>
-                                <input
-                                    type="text"
-                                    id="searchZoneAPlus"
-                                    class="form-control search-input"
-                                    placeholder="Rechercher..."
-                                    autocomplete="off"
-                                >
-                                <select id="selectZoneAPlus" name="zoneAPlus" class="form-control"></select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 4. Hélice -->
-                    <div class="accordion-section">
-                        <div class="accordion-header">
-                            <span>Hélice</span>
-                            <span class="accordion-icon">▼</span>
-                        </div>
-                        <div class="accordion-content">
-                            <div class="form-group">
-                                <label for="selectSpinner">Finition</label>
-                                <select id="selectSpinner" name="spinner" class="form-control"></select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 5. Logo TBM (US-051 - Détection dynamique) -->
-                    <div class="accordion-section" id="sectionLogoTBM" style="display: none;">
-                        <div class="accordion-header">
-                            <span>Logo TBM</span>
-                            <span class="accordion-icon">▼</span>
-                        </div>
-                        <div class="accordion-content">
-                            <div class="form-group">
-                                <label for="selectLogoTBM">Couleur</label>
-                                <select id="selectLogoTBM" name="logoTBM" class="form-control"></select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 6. Logo 9xx (US-051 - Détection dynamique) -->
-                    <div class="accordion-section" id="sectionLogo9xx" style="display: none;">
-                        <div class="accordion-header">
-                            <span>Logo 9xx</span>
-                            <span class="accordion-icon">▼</span>
-                        </div>
-                        <div class="accordion-content">
-                            <div class="form-group">
-                                <label for="selectLogo9xx">Couleur</label>
-                                <select id="selectLogo9xx" name="logo9xx" class="form-control"></select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 7. Immatriculation -->
-                    <div class="accordion-section">
-                        <div class="accordion-header">
-                            <span>Immatriculation</span>
-                            <span class="accordion-icon">▼</span>
-                        </div>
-                        <div class="accordion-content">
-                            <div class="form-group">
-                                <label for="inputImmat">Numéro</label>
-                                <div class="input-group">
-                                    <input type="text" id="inputImmat" name="immat" class="form-control" maxlength="6" placeholder="N960TB" value="N960TB">
-                                    <button type="button" class="btn btn-primary" id="btnSubmitImmat">Envoyer</button>
-                                </div>
-                                <span class="form-error hidden" id="errorImmat">Maximum 6 caractères alphanumériques</span>
-                            </div>
-                            <div class="form-group">
-                                <label>Type Police</label>
-                                <div class="radio-group">
-                                    <label class="radio-label">
-                                        <input type="radio" name="fontType" value="slanted" id="radioSlanted" checked>
-                                        <span>Slanted</span>
-                                    </label>
-                                    <label class="radio-label">
-                                        <input type="radio" name="fontType" value="straight" id="radioStraight">
-                                        <span>Straight</span>
-                                    </label>
-                                </div>
-                            </div>
-                            <div class="form-group">
-                                <label for="selectStyle">Style</label>
-                                <select id="selectStyle" name="style" class="form-control"></select>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+                <div id="controls-exterior" class="controls-view-section"></div>
 
                 <!-- SECTION INTÉRIEUR (masquée par défaut) -->
-                <div id="controls-interior" class="controls-view-section" style="display: none;">
-                    <!-- Accordéon Intérieur -->
-
-                    <!-- 1. Prestige -->
-                    <div class="accordion-section active">
-                        <div class="accordion-header">
-                            <span>Prestige</span>
-                            <span class="accordion-icon">▼</span>
-                        </div>
-                        <div class="accordion-content">
-                            <div class="form-group">
-                                <label for="selectPrestige">Collection</label>
-                                <select id="selectPrestige" name="prestige" class="form-control"></select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 2. Sièges -->
-                    <div class="accordion-section">
-                        <div class="accordion-header">
-                            <span>Sièges</span>
-                            <span class="accordion-icon">▼</span>
-                        </div>
-                        <div class="accordion-content">
-                            <!-- US-035 : Ordre réorganisé -->
-                            <!-- 1. Cuir des sièges -->
-                            <div class="form-group">
-                                <label for="seat-covers">Cuir des sièges</label>
-                                <select id="seat-covers" class="form-control"></select>
-                            </div>
-                            <!-- 2. Ultra-Suede Ribbon (déplacé de Matériaux) -->
-                            <div class="form-group">
-                                <label for="ultra-suede-ribbon">Ruban Ultra-Suede</label>
-                                <select id="ultra-suede-ribbon" class="form-control"></select>
-                            </div>
-                            <!-- 3. Stitching (US-036) -->
-                            <div class="form-group">
-                                <label for="stitching">Stitching</label>
-                                <select id="stitching" class="form-control"></select>
-                            </div>
-                            <!-- 4. Matériau Central (US-037 : Toggle buttons) -->
-                            <div class="form-group">
-                                <label>Matériau central</label>
-                                <div class="toggle-group">
-                                    <button type="button" class="toggle-btn" id="btnCentralSeatSuede" data-value="Ultra-Suede_Premium">Suede</button>
-                                    <button type="button" class="toggle-btn active" id="btnCentralSeatCuir" data-value="Leather_Premium">Cuir</button>
-                                </div>
-                            </div>
-                            <!-- 5. Perforation des sièges -->
-                            <div class="form-group">
-                                <label>Perforation des sièges</label>
-                                <div class="radio-group">
-                                    <label class="radio-label">
-                                        <input type="radio" name="perforated-seat" value="NoSeatPerforation_Premium" checked>
-                                        <span>OFF</span>
-                                    </label>
-                                    <label class="radio-label">
-                                        <input type="radio" name="perforated-seat" value="SeatCenterPerforation_Premium">
-                                        <span>ON</span>
-                                    </label>
-                                </div>
-                            </div>
-                            <!-- 6. Ceintures (déplacé après Perforation) -->
-                            <div class="form-group">
-                                <label for="seatbelts">Ceintures</label>
-                                <select id="seatbelts" class="form-control"></select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 4. Matériaux -->
-                    <div class="accordion-section">
-                        <div class="accordion-header">
-                            <span>Matériaux</span>
-                            <span class="accordion-icon">▼</span>
-                        </div>
-                        <div class="accordion-content">
-                            <div class="form-group">
-                                <label for="carpet">Tapis</label>
-                                <select id="carpet" class="form-control"></select>
-                            </div>
-                            <div class="form-group">
-                                <label for="tablet-finish">Bois tablette</label>
-                                <select id="tablet-finish" class="form-control"></select>
-                            </div>
-                            <div class="form-group">
-                                <label for="metal-finish">Finition métal</label>
-                                <select id="metal-finish" class="form-control"></select>
-                            </div>
-                            <div class="form-group">
-                                <label for="upper-side-panel">Panneau supérieur</label>
-                                <select id="upper-side-panel" class="form-control"></select>
-                            </div>
-                            <div class="form-group">
-                                <label for="lower-side-panel">Panneau inférieur</label>
-                                <select id="lower-side-panel" class="form-control"></select>
-                            </div>
-                            <!-- US-035 : Ultra-Suede Ribbon déplacé vers section Sièges -->
-                        </div>
-                    </div>
-                </div>
+                <div id="controls-interior" class="controls-view-section" style="display: none;"></div>
             </div>
         </aside>
     </main>
@@ -583,68 +256,64 @@
         <div class="config-schema-backdrop" id="configSchemaBackdrop"></div>
         <div class="config-schema-content">
             <div class="config-schema-header">
-                <h2>📊 Schémas XML - Documentation de la Base de Données</h2>
+                <h2>Documentation XML : structure de la base</h2>
                 <button class="config-schema-close" id="configSchemaClose">✕</button>
             </div>
 
             <div class="config-schema-body">
                 <!-- Informations générales -->
                 <section class="config-section">
-                    <h3>ℹ️ Informations Générales</h3>
+                    <h3>Informations générales</h3>
                     <div id="configGeneralInfo" class="config-info-grid">
                         <div class="config-info-item">
-                            <strong>Base de données:</strong>
+                            <strong>Base de données :</strong>
                             <span id="configDbName">-</span>
                         </div>
                         <div class="config-info-item">
-                            <strong>ID:</strong>
+                            <strong>Identifiant :</strong>
                             <span id="configDbId" class="monospace">-</span>
                         </div>
                         <div class="config-info-item">
-                            <strong>Analysé le:</strong>
+                            <strong>Analysé le :</strong>
                             <span id="configAnalyzedAt">-</span>
                         </div>
                     </div>
                 </section>
 
-                <!-- Features disponibles -->
+                <!-- Résumé -->
                 <section class="config-section">
-                    <h3>✨ Features Disponibles</h3>
-                    <div id="configFeatures" class="config-features-grid">
-                        <!-- Généré dynamiquement -->
-                    </div>
+                    <h3>Résumé</h3>
+                    <div id="configSummary" class="config-summary-grid"></div>
                 </section>
 
-                <!-- Camera Groups -->
+                <!-- Groupes de caméras -->
                 <section class="config-section">
-                    <h3>📷 Camera Groups</h3>
-                    <div id="configCameraGroups" class="config-camera-groups">
-                        <!-- Généré dynamiquement -->
-                    </div>
+                    <h3>Groupes de caméras</h3>
+                    <div id="configCameraGroups" class="config-camera-groups"></div>
                 </section>
 
-                <!-- Parameters -->
+                <!-- Paramètres -->
                 <section class="config-section">
-                    <h3>⚙️ Parameters</h3>
-                    <div id="configParameters" class="config-parameters">
-                        <!-- Généré dynamiquement -->
-                    </div>
+                    <h3>Paramètres</h3>
+                    <div id="configParameters" class="config-parameters"></div>
                 </section>
 
-                <!-- Prestige Options -->
+                <!-- Groupes de signets -->
                 <section class="config-section">
-                    <h3>🎨 Prestige Options</h3>
-                    <div id="configPrestiges" class="config-prestiges">
-                        <!-- Généré dynamiquement -->
-                    </div>
+                    <h3>Groupes de signets</h3>
+                    <div id="configBookmarks" class="config-bookmarks"></div>
                 </section>
 
-                <!-- Configuration Bookmarks -->
+                <!-- Produits -->
                 <section class="config-section">
-                    <h3>🔖 Configuration Bookmarks</h3>
-                    <div id="configBookmarks" class="config-bookmarks">
-                        <!-- Généré dynamiquement -->
-                    </div>
+                    <h3>Produits</h3>
+                    <div id="configProducts" class="config-products"></div>
+                </section>
+
+                <!-- Configuration par défaut -->
+                <section class="config-section">
+                    <h3>Configuration par défaut</h3>
+                    <div id="configDefault" class="config-default-list"></div>
                 </section>
             </div>
 

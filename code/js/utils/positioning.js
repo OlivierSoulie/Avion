@@ -237,21 +237,3 @@ export function generateSurfaces(immatString, anchors) {
 
     return surfaces;
 }
-
-// ======================================
-// FONCTION DE TEST (DÉVELOPPEMENT)
-// ======================================
-
-/**
- * Teste les fonctions de positionnement avec l'immatriculation par défaut
- * Pour tester : Appeler testPositioning() dans la console
- */
-export function testPositioning() {
-
-    const testImmat = "NWM1MW";
-    const anchors = extractAnchors("Sirocco");
-    const surfaces = generateSurfaces(testImmat, anchors);
-
-
-    return surfaces;
-}

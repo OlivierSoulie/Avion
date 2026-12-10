@@ -1,475 +1,509 @@
 /**
- * @fileoverview Gestion du modal de schema de configuration (Documentation)
+ * @fileoverview Fenêtre « Documentation XML » : affiche la structure générique d'une base
  * @module ui/config-schema-modal
- * @version 1.0
+ * @version 2.0
+ *
+ * Lit la structure renvoyée par api/database-analyzer.js (ADR-001, section 2.13) :
+ *   { id, name, analyzedAt, summary, cameraGroups, parameters, bookmarkGroups,
+ *     products, defaultConfiguration }
+ * Aucun nom de base, de paramètre, de groupe, de caméra ou de signet n'est écrit ici.
+ *
+ * Les fonctions de rendu (render*, escapeHtml, groupParametersBySharedOptions) sont pures :
+ * elles reçoivent des données et renvoient du HTML (chaîne). Les imports du navigateur
+ * (api, loader) sont différés dans les fonctions DOM pour que le module reste importable
+ * sous Node (tests unitaires).
  */
 
-import { analyzeDatabaseStructure, exportStructureAsJSON } from '../api/database-analyzer.js';
-import { getDatabaseId, fetchDatabases } from '../api/index.js';
-import { showSuccessToast, showError } from './loader.js';
+import { API_BASE_URL } from '../config.js';
 
-// Variable globale pour stocker la structure actuelle (partagée avec app.js)
+// Structure actuelle (partagée avec utils/json-export.js et app.js)
 export let currentDatabaseStructure = null;
 
+const SECTION_IDS = ['configSummary', 'configCameraGroups', 'configParameters',
+    'configBookmarks', 'configProducts', 'configDefault'];
+const ALL_SCHEMAS_FILE = 'all-databases-schema.json';
+
+// ======================================
+// Fonctions pures de rendu
+// ======================================
+
 /**
- * Ouvre le modal de schema de configuration
- * Analyse la base actuelle et affiche sa structure
+ * Échappe une valeur pour l'insérer dans du HTML (texte ou attribut)
+ * @param {*} value
+ * @returns {string}
+ */
+export function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+/**
+ * Message vide ou d'erreur d'une section
+ * @param {string} text
+ * @param {string} [kind] - 'empty' ou 'error'
+ * @returns {string}
+ */
+export function renderNotice(text, kind = 'empty') {
+    return `<p class="config-notice config-notice-${escapeHtml(kind)}">${escapeHtml(text)}</p>`;
+}
+
+/**
+ * URL du XML d'une base
+ * @param {string} databaseId
+ * @returns {string}
+ */
+export function buildXmlUrl(databaseId) {
+    return `${API_BASE_URL}/Database?databaseId=${encodeURIComponent(databaseId)}`;
+}
+
+/**
+ * Nom et identifiant de la base, côte à côte (le nom renvoyé par le serveur n'est pas stable)
+ * @param {{id: string, name: string}} structure
+ * @returns {{name: string, idHtml: string}}
+ */
+export function renderDatabaseIdentity(structure) {
+    const name = structure && structure.name ? String(structure.name) : '-';
+    if (!structure || !structure.id) return { name, idHtml: '-' };
+    const id = escapeHtml(structure.id);
+    const idHtml = `<a href="${escapeHtml(buildXmlUrl(structure.id))}" target="_blank" rel="noopener noreferrer" class="db-id-link">${id}</a>`;
+    return { name, idHtml };
+}
+
+/**
+ * Libellé de date en français, tiret si absente ou invalide
+ * @param {string} isoDate
+ * @returns {string}
+ */
+export function formatAnalyzedAt(isoDate) {
+    if (!isoDate) return '-';
+    const date = new Date(isoDate);
+    return Number.isNaN(date.getTime()) ? '-' : date.toLocaleString('fr-FR');
+}
+
+/**
+ * Résumé chiffré (groupes, caméras, paramètres, signets, produits)
+ * @param {Object} summary
+ * @returns {string}
+ */
+export function renderSummary(summary) {
+    if (!summary) return renderNotice('Aucun résumé');
+    const items = [
+        ['Groupes de caméras', summary.groupCount],
+        ['Caméras', summary.cameraCount],
+        ['Paramètres', summary.parameterCount],
+        ['Signets', summary.bookmarkCount],
+        ['Produits', summary.productCount]
+    ];
+    return items.map(([label, count]) => `
+        <div class="config-summary-item">
+            <span class="config-summary-count">${escapeHtml(count ?? 0)}</span>
+            <span class="config-summary-label">${label}</span>
+        </div>`).join('');
+}
+
+/**
+ * Une caméra : nom et identifiant
+ * @param {{name: string, id: string}} camera
+ * @returns {string}
+ */
+function renderCamera(camera) {
+    return `<li><span class="cam-name">${escapeHtml(camera.name)}</span><span class="cam-id">${escapeHtml(camera.id)}</span></li>`;
+}
+
+/**
+ * Un groupe de caméras avec ses caméras
+ * @param {Object} group
+ * @returns {string}
+ */
+function renderCameraGroup(group) {
+    const cameras = Array.isArray(group.cameras) ? group.cameras : [];
+    const list = cameras.length > 0 ? `<ul class="cameras-list">${cameras.map(renderCamera).join('')}</ul>` : '';
+    return `
+        <div class="config-camera-group">
+            <h4>${escapeHtml(group.name)}</h4>
+            <div class="pattern">Identifiant : ${escapeHtml(group.id)}</div>
+            <div class="count">${escapeHtml(group.cameraCount ?? cameras.length)} caméra(s)</div>
+            ${list}
+        </div>`;
+}
+
+/**
+ * Groupes de caméras, dans l'ordre du XML
+ * @param {Object[]} cameraGroups
+ * @returns {string}
+ */
+export function renderCameraGroups(cameraGroups) {
+    if (!Array.isArray(cameraGroups) || cameraGroups.length === 0) return renderNotice('Aucun groupe de caméras');
+    return cameraGroups.map(renderCameraGroup).join('');
+}
+
+/**
+ * Regroupe les paramètres qui partagent exactement le même jeu d'options (champ sharedWith),
+ * dans l'ordre du XML : un groupe par jeu d'options, ou un paramètre seul.
+ * @param {Object[]} parameters
+ * @returns {{names: string[], parameter: Object}[]} parameter = premier paramètre du groupe
+ */
+export function groupParametersBySharedOptions(parameters) {
+    if (!Array.isArray(parameters)) return [];
+    const done = new Set();
+    const groups = [];
+    parameters.forEach(param => {
+        if (done.has(param.label)) return;
+        const shared = Array.isArray(param.sharedWith) ? param.sharedWith : [];
+        const names = [param.label, ...shared.filter(other => !done.has(other))];
+        names.forEach(name => done.add(name));
+        groups.push({ names, parameter: param });
+    });
+    return groups;
+}
+
+/**
+ * Forme de valeur d'un paramètre
+ * @param {{shape: string|null, minSegments: number, maxSegments: number}} valueShape
+ * @returns {string}
+ */
+export function formatValueShape(valueShape) {
+    if (!valueShape || !valueShape.shape) return 'Forme : sans objet';
+    const span = valueShape.minSegments === valueShape.maxSegments
+        ? `${valueShape.minSegments} segment(s)`
+        : `${valueShape.minSegments} à ${valueShape.maxSegments} segments`;
+    return `Forme : ${valueShape.shape} (${span})`;
+}
+
+/**
+ * Une option : libellé, symbole en infobulle
+ * @param {{label: string, symbol: string}} option
+ * @returns {string}
+ */
+function renderOption(option) {
+    return `<div class="config-option-item" title="${escapeHtml(option.symbol)}">${escapeHtml(option.label)}</div>`;
+}
+
+/**
+ * Un groupe de paramètres au même jeu d'options
+ * @param {{names: string[], parameter: Object}} group
+ * @returns {string}
+ */
+function renderParameterGroup(group) {
+    const param = group.parameter;
+    const options = Array.isArray(param.options) ? param.options : [];
+    const names = group.names.map(escapeHtml).join('<br>');
+    const sharedNote = group.names.length > 1
+        ? `<div class="config-parameter-description">Jeu d'options partagé par ${group.names.length} paramètres</div>`
+        : '';
+    return `
+        <div class="config-parameter-item">
+            <div class="config-parameter-header">
+                <span class="config-parameter-name">${names}</span>
+                <span class="config-parameter-count">${escapeHtml(options.length)} option(s)</span>
+            </div>
+            <div class="config-parameter-pattern">${escapeHtml(formatValueShape(param.valueShape))}</div>
+            ${sharedNote}
+            <div class="config-parameter-options">${options.map(renderOption).join('')}</div>
+        </div>`;
+}
+
+/**
+ * Paramètres (les jeux d'options partagés sont regroupés)
+ * @param {Object[]} parameters
+ * @returns {string}
+ */
+export function renderParameters(parameters) {
+    const groups = groupParametersBySharedOptions(parameters);
+    if (groups.length === 0) return renderNotice('Aucun paramètre');
+    return groups.map(renderParameterGroup).join('');
+}
+
+/**
+ * Un groupe de signets
+ * @param {{pattern: string, count: number, labels: string[], parameters: string[]}} group
+ * @returns {string}
+ */
+function renderBookmarkGroup(group) {
+    const labels = Array.isArray(group.labels) ? group.labels : [];
+    const params = Array.isArray(group.parameters) ? group.parameters : [];
+    const fixed = params.length > 0
+        ? `<div class="config-parameter-description">Paramètres fixés par tous les signets : ${params.map(escapeHtml).join(', ')}</div>`
+        : '';
+    return `
+        <div class="config-parameter-item">
+            <div class="config-parameter-header">
+                <span class="config-parameter-name">${escapeHtml(group.pattern)}</span>
+                <span class="config-parameter-count">${escapeHtml(group.count ?? labels.length)} signet(s)</span>
+            </div>
+            ${fixed}
+            <div class="config-parameter-options">${labels.map(label => `<div class="config-option-item" title="${escapeHtml(label)}">${escapeHtml(label)}</div>`).join('')}</div>
+        </div>`;
+}
+
+/**
+ * Groupes de signets
+ * @param {Object[]} bookmarkGroups
+ * @returns {string}
+ */
+export function renderBookmarkGroups(bookmarkGroups) {
+    if (!Array.isArray(bookmarkGroups) || bookmarkGroups.length === 0) return renderNotice('Aucun signet');
+    return bookmarkGroups.map(renderBookmarkGroup).join('');
+}
+
+/**
+ * Produits (libellé, identifiant)
+ * @param {{label: string, id: string}[]} products
+ * @returns {string}
+ */
+export function renderProducts(products) {
+    if (!Array.isArray(products) || products.length === 0) return renderNotice('Aucun produit');
+    return products.map(product => `
+        <div class="config-product-item">
+            <div>${escapeHtml(product.label)}</div>
+            <div class="config-product-id">${escapeHtml(product.id)}</div>
+        </div>`).join('');
+}
+
+/**
+ * Configuration par défaut : une ligne Paramètre = Valeur par partie
+ * @param {{parameter: string, value: string|null}[]} parts
+ * @returns {string}
+ */
+export function renderDefaultConfiguration(parts) {
+    if (!Array.isArray(parts) || parts.length === 0) return renderNotice('Aucune configuration par défaut');
+    return parts.map(part => `
+        <div class="config-default-item">
+            <span class="config-default-name">${escapeHtml(part.parameter)}</span>
+            <span class="config-default-value">${escapeHtml(part.value ?? '-')}</span>
+        </div>`).join('');
+}
+
+/**
+ * Contenu HTML de chaque section, par identifiant de conteneur
+ * @param {Object} structure
+ * @returns {Object<string, string>}
+ */
+export function renderStructureSections(structure) {
+    return {
+        configSummary: renderSummary(structure.summary),
+        configCameraGroups: renderCameraGroups(structure.cameraGroups),
+        configParameters: renderParameters(structure.parameters),
+        configBookmarks: renderBookmarkGroups(structure.bookmarkGroups),
+        configProducts: renderProducts(structure.products),
+        configDefault: renderDefaultConfiguration(structure.defaultConfiguration)
+    };
+}
+
+/**
+ * Nom du fichier d'export d'une base : l'identifiant suivi de "-schema.json" (le `name` du XML est instable)
+ * @param {{id: string, name: string}} structure
+ * @returns {string}
+ */
+export function buildSchemaFileName(structure) {
+    return structure && structure.id ? `${structure.id}-schema.json` : 'database-schema.json';
+}
+
+/**
+ * Enveloppe de l'export de toutes les bases
+ * @param {Object[]} structures
+ * @param {string} generatedAt - date ISO
+ * @returns {{generatedAt: string, databaseVersions: Object[]}}
+ */
+export function buildAllSchemasExport(structures, generatedAt) {
+    return { generatedAt, databaseVersions: structures };
+}
+
+// ======================================
+// Chargement (réseau) : un XML par identifiant (DF-16 : getDatabaseXML ignore l'id)
+// ======================================
+
+/**
+ * Télécharge et lit le XML d'une base par son identifiant
+ * @param {string} databaseId
+ * @returns {Promise<Document>}
+ */
+async function fetchDatabaseDocument(databaseId) {
+    const response = await fetch(buildXmlUrl(databaseId));
+    if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    const xmlDoc = new DOMParser().parseFromString(await response.text(), 'text/xml');
+    if (xmlDoc.querySelector('parsererror')) throw new Error('Erreur de parsing XML');
+    return xmlDoc;
+}
+
+/**
+ * Analyse une base par son identifiant (XML propre à cet identifiant)
+ * @param {string} databaseId
+ * @returns {Promise<Object>}
+ */
+export async function analyzeDatabaseById(databaseId) {
+    const { analyzeXmlDocument } = await import('../api/database-analyzer.js');
+    return analyzeXmlDocument(await fetchDatabaseDocument(databaseId), databaseId);
+}
+
+// ======================================
+// Fonctions DOM
+// ======================================
+
+/**
+ * Remplit un conteneur
+ * @param {string} id
+ * @param {string} html
+ */
+function setSectionHtml(id, html) {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = html;
+}
+
+/**
+ * Remplit toutes les sections avec le même message
+ * @param {string} html
+ */
+function setAllSections(html) {
+    SECTION_IDS.forEach(id => setSectionHtml(id, html));
+}
+
+/**
+ * Affiche nom, identifiant et date d'analyse
+ * @param {Object} structure
+ */
+function renderIdentityFields(structure) {
+    const { name, idHtml } = renderDatabaseIdentity(structure);
+    const nameEl = document.getElementById('configDbName');
+    const idEl = document.getElementById('configDbId');
+    const dateEl = document.getElementById('configAnalyzedAt');
+    if (nameEl) nameEl.textContent = name;
+    if (idEl) idEl.innerHTML = idHtml;
+    if (dateEl) dateEl.textContent = formatAnalyzedAt(structure.analyzedAt);
+}
+
+/**
+ * Affiche la structure de la base dans la fenêtre
+ * @param {Object} structure - Structure renvoyée par l'analyseur
+ */
+export function renderDatabaseStructure(structure) {
+    if (!structure) {
+        console.error('[ERROR] Structure de base invalide');
+        return;
+    }
+    renderIdentityFields(structure);
+    const sections = renderStructureSections(structure);
+    Object.entries(sections).forEach(([id, html]) => setSectionHtml(id, html));
+}
+
+/**
+ * Ouvre la fenêtre, analyse la base courante et affiche sa structure
  */
 export async function openConfigSchemaModal() {
     const modal = document.getElementById('configSchemaModal');
     if (!modal) return;
-
     modal.classList.remove('hidden');
-
     try {
-        // Analyser la base actuelle
-        const databaseId = getDatabaseId();
-        const databaseName = document.getElementById('selectDatabase')?.selectedOptions[0]?.text || 'Base inconnue';
-
-        // Vider les conteneurs (pas le body entier!)
-        const containers = [
-            'configFeatures',
-            'configCameraGroups',
-            'configParameters',
-            'configPrestiges',
-            'configBookmarks'
-        ];
-
-        containers.forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.innerHTML = '<p style="text-align: center; padding: 1rem; color: #999;">⏳ Chargement...</p>';
-        });
-
-        // Analyser la structure
-        currentDatabaseStructure = await analyzeDatabaseStructure(databaseId);
-        currentDatabaseStructure.name = databaseName;
-
-        // Afficher les résultats
+        setAllSections(renderNotice('Chargement...'));
+        const { getDatabaseId } = await import('../api/index.js');
+        currentDatabaseStructure = await analyzeDatabaseById(getDatabaseId());
+        // Le nom du XML alterne selon l'unité de rendu : on garde celui de la liste des bases.
+        const listedName = document.getElementById('selectDatabase')?.selectedOptions[0]?.text;
+        if (listedName) currentDatabaseStructure.name = listedName;
         renderDatabaseStructure(currentDatabaseStructure);
-
     } catch (error) {
-        console.error('❌ Erreur analyse base:', error);
-
-        // Afficher l'erreur dans les conteneurs
-        const containers = ['configFeatures', 'configCameraGroups', 'configParameters', 'configPrestiges', 'configBookmarks'];
-        containers.forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.innerHTML = `<p style="text-align: center; padding: 1rem; color: red;">❌ Erreur: ${error.message}</p>`;
-        });
+        console.error('[ERROR] Analyse de la base:', error.message);
+        setAllSections(renderNotice(`Erreur : ${error.message}`, 'error'));
     }
 }
 
 /**
- * Ferme le modal de configuration
+ * Ferme la fenêtre
  */
 export function closeConfigSchemaModal() {
     const modal = document.getElementById('configSchemaModal');
-    if (modal) {
-        modal.classList.add('hidden');
-    }
+    if (modal) modal.classList.add('hidden');
 }
 
 /**
- * Affiche la structure de la base dans le modal
- * @param {Object} structure - Structure de la base analysée
+ * Télécharge un objet en JSON
+ * @param {Object} data
+ * @param {string} filename
  */
-export function renderDatabaseStructure(structure) {
-    if (!structure) {
-        console.error('❌ Structure de base invalide');
-        return;
-    }
-
-    // Infos générales - avec vérification null
-    const dbNameEl = document.getElementById('configDbName');
-    const dbIdEl = document.getElementById('configDbId');
-    const analyzedAtEl = document.getElementById('configAnalyzedAt');
-
-    if (dbNameEl) dbNameEl.textContent = structure.name || '-';
-    if (dbIdEl) {
-        if (structure.id) {
-            // Créer un lien cliquable vers le XML
-            const xmlUrl = `https://wr-daher.lumiscaphe.com/Database?databaseId=${structure.id}`;
-            dbIdEl.innerHTML = `<a href="${xmlUrl}" target="_blank" rel="noopener noreferrer" class="db-id-link">${structure.id}</a>`;
-        } else {
-            dbIdEl.textContent = '-';
-        }
-    }
-
-    if (analyzedAtEl) {
-        analyzedAtEl.textContent = structure.analyzedAt ? new Date(structure.analyzedAt).toLocaleString('fr-FR') : '-';
-    }
-
-    // US-046 : Type de base (POC/Production) détecté en backend uniquement (pas d'affichage UI)
-
-    // Features
-    const featuresContainer = document.getElementById('configFeatures');
-    if (!featuresContainer) {
-        console.error('❌ Element configFeatures non trouvé');
-        return;
-    }
-    featuresContainer.innerHTML = '';
-
-    const featuresList = [
-        // Vues (niveau racine)
-        { key: 'hasExterior', label: 'Vue Extérieur', icon: '🏞️', path: 'features' },
-        { key: 'hasInterior', label: 'Vue Intérieur', icon: '🪑', path: 'features' },
-        { key: 'hasConfiguration', label: 'Vue Configuration', icon: '⚙️', path: 'features' },
-        { key: 'hasOverview', label: 'Vue Overview', icon: '📊', path: 'features' },
-
-        // Fonctionnalités interactives (production)
-        { key: 'hasDecor', label: 'Décor', icon: '🌍', path: 'features.production' },
-        { key: 'hasDoorPilot', label: 'Porte Pilote', icon: '🚪', path: 'features.production' },
-        { key: 'hasDoorPassenger', label: 'Porte Passager', icon: '🚪', path: 'features.production' },
-        { key: 'hasSunGlass', label: 'Volet Hublots', icon: '🪟', path: 'features.production' },
-        { key: 'hasTablet', label: 'Tablette', icon: '📱', path: 'features.production' },
-        { key: 'hasLightingCeiling', label: 'Éclairage Plafond', icon: '💡', path: 'features.production' },
-        { key: 'hasMoodLights', label: 'Mood Lights', icon: '✨', path: 'features.production' },
-        { key: 'hasLogoTBM', label: 'Logo TBM', icon: '🏷️', path: 'features.production' },  // US-051
-        { key: 'hasLogo9xx', label: 'Logo 9xx', icon: '🏷️', path: 'features.production' }   // US-051
-    ];
-
-    featuresList.forEach(({ key, label, path }) => {
-        // Accéder à la valeur selon le path
-        const target = path === 'features' ? structure.features : structure.features.production;
-        const available = target[key];
-
-        const item = document.createElement('div');
-        item.className = `config-feature-item ${available ? 'available' : 'unavailable'}`;
-        item.innerHTML = `
-            <span class="icon">${available ? '✅' : '❌'}</span>
-            <span class="label">${label}</span>
-        `;
-        featuresContainer.appendChild(item);
-    });
-
-    // Camera Groups
-    const cameraGroupsContainer = document.getElementById('configCameraGroups');
-    cameraGroupsContainer.innerHTML = '';
-
-    Object.entries(structure.cameraGroups).forEach(([type, data]) => {
-        if (!data.available) return;
-
-        const groupDiv = document.createElement('div');
-        groupDiv.className = 'config-camera-group';
-
-        let groupsListHTML = '';
-        data.groups.forEach(group => {
-            // Liste des noms et IDs de caméras
-            let camerasListHTML = '';
-            if (group.cameras && group.cameras.length > 0) {
-                camerasListHTML = '<ul class="cameras-list">';
-                group.cameras.forEach(cam => {
-                    camerasListHTML += `<li><span class="cam-name">${cam.name}</span><span class="cam-id">${cam.id}</span></li>`;
-                });
-                camerasListHTML += '</ul>';
-            }
-
-            groupsListHTML += `
-                <div class="config-camera-group-item">
-                    <div class="name">${group.name}</div>
-                    <div class="count">${group.cameraCount} caméra(s)</div>
-                    ${camerasListHTML}
-                </div>
-            `;
-        });
-
-        groupDiv.innerHTML = `
-            <h4>${type.charAt(0).toUpperCase() + type.slice(1)}</h4>
-            <div class="pattern">Pattern: ${data.pattern || 'N/A'}</div>
-            <div class="groups-list">${groupsListHTML}</div>
-        `;
-        cameraGroupsContainer.appendChild(groupDiv);
-    });
-
-    // Parameters
-    const parametersContainer = document.getElementById('configParameters');
-    parametersContainer.innerHTML = '';
-
-    // Regroupement spécial pour les Exterior_Colors_Zone
-    const colorZonesABCD = ['Exterior_Colors_ZoneA', 'Exterior_Colors_ZoneB', 'Exterior_Colors_ZoneC', 'Exterior_Colors_ZoneD'];
-    // US-051 : Regroupement spécial pour les Exterior_Logo
-    const logoParams = ['Exterior_Logo_TBM', 'Exterior_Logo_9xx'];
-    const processedParams = new Set();
-
-    Object.entries(structure.parameters).forEach(([paramName, paramData]) => {
-        // Si c'est une zone A/B/C/D et qu'on ne l'a pas encore traitée
-        if (colorZonesABCD.includes(paramName) && !processedParams.has('Colors_ABCD_Group')) {
-            // Créer une seule div pour toutes les zones A/B/C/D
-            const paramDiv = document.createElement('div');
-            paramDiv.className = 'config-parameter-item';
-
-            // Collecter toutes les options de toutes les zones A/B/C/D
-            const allOptions = [];
-            let totalCount = 0;
-            colorZonesABCD.forEach(zoneName => {
-                if (structure.parameters[zoneName]) {
-                    totalCount += structure.parameters[zoneName].optionCount;
-                    structure.parameters[zoneName].options.forEach(opt => {
-                        // Éviter les doublons (les couleurs sont les mêmes dans toutes les zones)
-                        if (!allOptions.find(o => o.label === opt.label)) {
-                            allOptions.push(opt);
-                        }
-                    });
-                }
-            });
-
-            let optionsHTML = '';
-            allOptions.forEach(opt => {
-                optionsHTML += `<div class="config-option-item" title="${opt.value}">${opt.label}</div>`;
-            });
-
-            // Utiliser le pattern et la description du premier paramètre trouvé
-            const firstZoneData = structure.parameters[colorZonesABCD.find(z => structure.parameters[z])];
-            let descriptionHTML = '';
-            if (firstZoneData.patternDescription) {
-                descriptionHTML = `<div class="config-parameter-description">ℹ️ ${firstZoneData.patternDescription}</div>`;
-            }
-
-            paramDiv.innerHTML = `
-                <div class="config-parameter-header">
-                    <span class="config-parameter-name">Exterior_Colors_ZoneA<br>Exterior_Colors_ZoneB<br>Exterior_Colors_ZoneC<br>Exterior_Colors_ZoneD</span>
-                    <span class="config-parameter-count">${allOptions.length} option(s)</span>
-                </div>
-                <div class="config-parameter-pattern">Pattern: ${firstZoneData.pattern || 'N/A'}</div>
-                ${descriptionHTML}
-                <div class="config-parameter-options">${optionsHTML}</div>
-            `;
-            parametersContainer.appendChild(paramDiv);
-            processedParams.add('Colors_ABCD_Group');
-            return; // Skip les autres zones A/B/C/D
-        }
-
-        // Si c'est une zone A/B/C/D mais déjà traitée en groupe, skip
-        if (colorZonesABCD.includes(paramName)) {
-            return;
-        }
-
-        // US-051 : Regroupement spécial pour les Exterior_Logo (TBM + 9xx)
-        if (logoParams.includes(paramName) && !processedParams.has('Logo_Group')) {
-            // Créer une seule div pour les deux logos
-            const paramDiv = document.createElement('div');
-            paramDiv.className = 'config-parameter-item';
-
-            // Collecter toutes les options des deux logos
-            const allOptions = [];
-            let totalCount = 0;
-            logoParams.forEach(logoName => {
-                if (structure.parameters[logoName]) {
-                    totalCount += structure.parameters[logoName].optionCount;
-                    structure.parameters[logoName].options.forEach(opt => {
-                        // Éviter les doublons (les couleurs sont les mêmes pour les 2 logos)
-                        if (!allOptions.find(o => o.label === opt.label)) {
-                            allOptions.push(opt);
-                        }
-                    });
-                }
-            });
-
-            let optionsHTML = '';
-            allOptions.forEach(opt => {
-                optionsHTML += `<div class="config-option-item" title="${opt.value}">${opt.label}</div>`;
-            });
-
-            // Utiliser le pattern et la description du premier paramètre trouvé
-            const firstLogoData = structure.parameters[logoParams.find(l => structure.parameters[l])];
-            let descriptionHTML = '';
-            if (firstLogoData && firstLogoData.patternDescription) {
-                descriptionHTML = `<div class="config-parameter-description">ℹ️ ${firstLogoData.patternDescription}</div>`;
-            }
-
-            paramDiv.innerHTML = `
-                <div class="config-parameter-header">
-                    <span class="config-parameter-name">Exterior_Logo_TBM<br>Exterior_Logo_9xx</span>
-                    <span class="config-parameter-count">${allOptions.length} option(s)</span>
-                </div>
-                <div class="config-parameter-pattern">Pattern: ${firstLogoData ? firstLogoData.pattern : 'N/A'}</div>
-                ${descriptionHTML}
-                <div class="config-parameter-options">${optionsHTML}</div>
-            `;
-            parametersContainer.appendChild(paramDiv);
-            processedParams.add('Logo_Group');
-            return; // Skip le deuxième logo
-        }
-
-        // Si c'est un logo mais déjà traité en groupe, skip
-        if (logoParams.includes(paramName)) {
-            return;
-        }
-
-        // Traiter normalement tous les autres paramètres (y compris ZoneA+)
-        const paramDiv = document.createElement('div');
-        paramDiv.className = 'config-parameter-item';
-
-        let optionsHTML = '';
-        paramData.options.forEach(opt => {
-            optionsHTML += `<div class="config-option-item" title="${opt.value}">${opt.label}</div>`;
-        });
-
-        // Description du pattern (si existe)
-        let descriptionHTML = '';
-        if (paramData.patternDescription) {
-            descriptionHTML = `<div class="config-parameter-description">ℹ️ ${paramData.patternDescription}</div>`;
-        }
-
-        paramDiv.innerHTML = `
-            <div class="config-parameter-header">
-                <span class="config-parameter-name">${paramName}</span>
-                <span class="config-parameter-count">${paramData.optionCount} option(s)</span>
-            </div>
-            <div class="config-parameter-pattern">Pattern: ${paramData.pattern || 'N/A'}</div>
-            ${descriptionHTML}
-            <div class="config-parameter-options">${optionsHTML}</div>
-        `;
-        parametersContainer.appendChild(paramDiv);
-    });
-
-    // Prestiges
-    const prestigesContainer = document.getElementById('configPrestiges');
-    prestigesContainer.innerHTML = '';
-
-    if (structure.prestigeOptions && structure.prestigeOptions.length > 0) {
-        structure.prestigeOptions.forEach(prestige => {
-            const prestigeDiv = document.createElement('div');
-            prestigeDiv.className = 'config-prestige-item';
-            prestigeDiv.textContent = prestige;
-            prestigesContainer.appendChild(prestigeDiv);
-        });
-    } else {
-        prestigesContainer.innerHTML = '<p style="color: var(--color-text-secondary);">Aucune option Prestige</p>';
-    }
-
-    // Configuration Bookmarks (patterns comme les parameters)
-    const bookmarksContainer = document.getElementById('configBookmarks');
-    bookmarksContainer.innerHTML = '';
-
-    if (structure.bookmarkPatterns && structure.bookmarkPatterns.length > 0) {
-        structure.bookmarkPatterns.forEach(patternData => {
-            const patternDiv = document.createElement('div');
-            patternDiv.className = 'config-parameter-item';
-
-            // Exemples HTML
-            let examplesHTML = '';
-            patternData.examples.forEach(example => {
-                examplesHTML += `<div class="config-option-item" title="${example}">${example}</div>`;
-            });
-
-            // Description du pattern
-            let descriptionHTML = '';
-            if (patternData.description) {
-                descriptionHTML = `<div class="config-parameter-description">ℹ️ ${patternData.description}</div>`;
-            }
-
-            // Titre basé sur le pattern
-            let titleName = patternData.pattern;
-            // Pour Interior_PrestigeSelection_{PrestigeName}, extraire juste "Interior_PrestigeSelection"
-            if (titleName.includes('Interior_PrestigeSelection_')) {
-                titleName = 'Interior_PrestigeSelection';
-            }
-            // Pour Exterior_{PaintSchemeName}, extraire juste "Exterior"
-            if (titleName.includes('Exterior_{PaintSchemeName}')) {
-                titleName = 'Exterior';
-            }
-            // Pour les patterns RegL/RegR multi-lignes, afficher en lignes séparées
-            const titleNameFormatted = titleName.replace(/\n/g, '<br>');
-            const patternFormatted = patternData.pattern.replace(/\n/g, '<br>');
-
-            patternDiv.innerHTML = `
-                <div class="config-parameter-header">
-                    <span class="config-parameter-name">${titleNameFormatted}</span>
-                    <span class="config-parameter-count">${patternData.examples.length} bookmark(s)</span>
-                </div>
-                <div class="config-parameter-pattern">Pattern: ${patternFormatted}</div>
-                ${descriptionHTML}
-                <div class="config-parameter-options" style="display: flex; flex-direction: column; gap: 0.5rem;">${examplesHTML}</div>
-            `;
-            bookmarksContainer.appendChild(patternDiv);
-        });
-    } else {
-        bookmarksContainer.innerHTML = '<p style="color: var(--color-text-secondary);">Aucun bookmark</p>';
-    }
+async function downloadJson(data, filename) {
+    const { exportStructureAsJSON } = await import('../api/database-analyzer.js');
+    exportStructureAsJSON(data, filename);
 }
 
 /**
- * Exporte toutes les bases de données en un seul fichier JSON
+ * Exporte la base courante (structure générique)
+ */
+export async function exportCurrentDatabaseSchema() {
+    const { showSuccessToast, showError } = await import('./loader.js');
+    if (!currentDatabaseStructure) {
+        showError('Aucune base analysée');
+        return;
+    }
+    await downloadJson(currentDatabaseStructure, buildSchemaFileName(currentDatabaseStructure));
+    showSuccessToast('Schéma exporté !');
+}
+
+/**
+ * Analyse chaque base de la liste, une à une (XML propre à chaque identifiant)
+ * @param {{id: string, name: string}[]} databases
+ * @param {function(number, number): void} onProgress
+ * @returns {Promise<Object[]>}
+ */
+async function analyzeEachDatabase(databases, onProgress) {
+    const structures = [];
+    for (let i = 0; i < databases.length; i++) {
+        onProgress(i + 1, databases.length);
+        const structure = await analyzeDatabaseById(databases[i].id);
+        structure.name = databases[i].name || structure.name;
+        structures.push(structure);
+    }
+    return structures;
+}
+
+/**
+ * Exporte toutes les bases en un seul fichier JSON
  */
 export async function exportAllDatabaseSchemas() {
+    const { showSuccessToast, showError } = await import('./loader.js');
+    const btn = document.getElementById('exportAllSchemasBtn');
+    const originalText = btn ? btn.textContent : '';
     try {
+        const { fetchDatabases } = await import('../api/index.js');
         const databases = await fetchDatabases();
-        const allStructures = {
-            generatedAt: new Date().toISOString(),
-            databaseVersions: []
-        };
-
-        // Afficher progression
-        const btn = document.getElementById('exportAllSchemasBtn');
-        const originalText = btn.textContent;
-        btn.disabled = true;
-
-        for (let i = 0; i < databases.length; i++) {
-            const db = databases[i];
-            btn.textContent = `⏳ Analyse ${i + 1}/${databases.length}...`;
-
-            const structure = await analyzeDatabaseStructure(db.id);
-            structure.name = db.name;
-            allStructures.databaseVersions.push(structure);
-        }
-
-        // Export
-        const jsonString = JSON.stringify(allStructures, null, 2);
-        const blob = new Blob([jsonString], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'all-databases-schema.json';
-        a.click();
-        URL.revokeObjectURL(url);
-
-        btn.textContent = originalText;
-        btn.disabled = false;
-
+        if (btn) btn.disabled = true;
+        const structures = await analyzeEachDatabase(databases, (index, total) => {
+            if (btn) btn.textContent = `Analyse ${index}/${total}...`;
+        });
+        await downloadJson(buildAllSchemasExport(structures, new Date().toISOString()), ALL_SCHEMAS_FILE);
         showSuccessToast(`${databases.length} bases exportées !`);
-
     } catch (error) {
-        console.error('❌ Erreur export:', error);
+        console.error('[ERROR] Export des bases:', error.message);
         showError(`Erreur export: ${error.message}`);
+    } finally {
+        if (btn) {
+            btn.textContent = originalText;
+            btn.disabled = false;
+        }
     }
 }
 
 /**
- * Initialise les event listeners du modal Configuration
+ * Branche un écouteur de clic sur un élément s'il existe
+ * @param {string} id
+ * @param {function(): void} handler
+ */
+function onClick(id, handler) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', handler);
+}
+
+/**
+ * Initialise les écouteurs de la fenêtre
  */
 export function initConfigSchemaModal() {
-    // Bouton d'ouverture dans le header
-    const openBtn = document.getElementById('configSchemaBtn');
-    if (openBtn) {
-        openBtn.addEventListener('click', openConfigSchemaModal);
-    }
-
-    // Boutons de fermeture
-    const closeBtn = document.getElementById('configSchemaClose');
-    const closeBtn2 = document.getElementById('closeConfigSchemaBtn');
-    const backdrop = document.getElementById('configSchemaBackdrop');
-
-    if (closeBtn) closeBtn.addEventListener('click', closeConfigSchemaModal);
-    if (closeBtn2) closeBtn2.addEventListener('click', closeConfigSchemaModal);
-    if (backdrop) backdrop.addEventListener('click', closeConfigSchemaModal);
-
-    // Bouton export base actuelle
-    const exportCurrentBtn = document.getElementById('exportCurrentSchemaBtn');
-    if (exportCurrentBtn) {
-        exportCurrentBtn.addEventListener('click', () => {
-            if (currentDatabaseStructure) {
-                exportStructureAsJSON(currentDatabaseStructure, `${currentDatabaseStructure.name || 'database'}-schema.json`);
-                showSuccessToast('Schéma exporté !');
-            } else {
-                showError('Aucune base analysée');
-            }
-        });
-    }
-
-    // Bouton export toutes les bases
-    const exportAllBtn = document.getElementById('exportAllSchemasBtn');
-    if (exportAllBtn) {
-        exportAllBtn.addEventListener('click', exportAllDatabaseSchemas);
-    }
+    onClick('configSchemaBtn', openConfigSchemaModal);
+    onClick('configSchemaClose', closeConfigSchemaModal);
+    onClick('closeConfigSchemaBtn', closeConfigSchemaModal);
+    onClick('configSchemaBackdrop', closeConfigSchemaModal);
+    onClick('exportCurrentSchemaBtn', exportCurrentDatabaseSchema);
+    onClick('exportAllSchemasBtn', exportAllDatabaseSchemas);
 }

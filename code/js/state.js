@@ -9,25 +9,22 @@ import { IMAGE_WIDTH, IMAGE_HEIGHT } from './config.js';
 
 // ======================================
 // État global de l'application
-// Toutes les valeurs sont initialisées à null et chargées depuis le XML
+// Les clés de contrôles, de zones et du réglage d'ambiance viennent du profil (initStateFromProfile).
+// Toutes les valeurs sont initialisées à null et chargées depuis le XML.
 // ======================================
 
 const state = {
     // Configuration actuelle - TOUTES les valeurs viennent du XML
     config: {
-        // Extérieur (chargé depuis XML)
-        version: null,
+        // Mécanismes communs à toutes les familles (clés d'état, pas des noms de paramètres)
         paintScheme: null,
-        prestige: null,
         decor: null,
-        spinner: null,
-        logoTBM: null,
-        logo9xx: null,
 
-        // Immatriculation (valeurs par défaut car pas dans XML)
-        fontType: "slanted",
-        style: "A",
-        immat: "N960TB",
+        // Immatriculation (valeurs de départ posées par initStateFromProfile ; l'immatriculation par défaut
+        // est posée selon la version, par labels.defaultRegistration)
+        fontType: null,
+        style: null,
+        immat: null,
         hasCustomImmat: false,
 
         // Dimensions images (constantes techniques)
@@ -35,35 +32,7 @@ const state = {
         imageHeight: IMAGE_HEIGHT,
 
         // Vue (état UI)
-        viewType: "exterior",
-
-        // Toggles (chargés depuis XML)
-        sunglass: null,
-        tablet: null,
-        doorPilot: null,
-        doorPassenger: null,
-        moodLights: null,
-        lightingCeiling: null,
-
-        // Intérieur (chargé depuis XML via prestige)
-        carpet: null,
-        seatCovers: null,
-        tabletFinish: null,
-        seatbelts: null,
-        metalFinish: null,
-        upperSidePanel: null,
-        lowerSidePanel: null,
-        ultraSuedeRibbon: null,
-        centralSeatMaterial: null,
-        stitching: null,
-        perforatedSeatOptions: null,
-
-        // Zones de couleurs (chargées depuis XML)
-        zoneA: null,
-        zoneB: null,
-        zoneC: null,
-        zoneD: null,
-        zoneAPlus: null
+        viewType: "exterior"
     },
 
     // Images du carrousel
@@ -128,62 +97,6 @@ export function getLastHotspotPayload() {
     return state.lastHotspotPayload;
 }
 
-export function getSunGlass() {
-    return state.config.sunglass;
-}
-
-export function getTablet() {
-    return state.config.tablet;
-}
-
-export function getDoorPilot() {
-    return state.config.doorPilot;
-}
-
-export function getDoorPassenger() {
-    return state.config.doorPassenger;
-}
-
-export function getCarpet() {
-    return state.config.carpet;
-}
-
-export function getSeatCovers() {
-    return state.config.seatCovers;
-}
-
-export function getTabletFinish() {
-    return state.config.tabletFinish;
-}
-
-export function getSeatbelts() {
-    return state.config.seatbelts;
-}
-
-export function getMetalFinish() {
-    return state.config.metalFinish;
-}
-
-export function getUpperSidePanel() {
-    return state.config.upperSidePanel;
-}
-
-export function getLowerSidePanel() {
-    return state.config.lowerSidePanel;
-}
-
-export function getUltraSuedeRibbon() {
-    return state.config.ultraSuedeRibbon;
-}
-
-export function getCentralSeatMaterial() {
-    return state.config.centralSeatMaterial;
-}
-
-export function getPerforatedSeatOptions() {
-    return state.config.perforatedSeatOptions;
-}
-
 export function getViewType() {
     return state.config.viewType;
 }
@@ -197,6 +110,30 @@ export function updateConfig(key, value) {
         state.config[key] = value;
     } else {
         console.warn(`La clé "${key}" n'existe pas dans la configuration`);
+    }
+}
+
+/**
+ * Prepare l'etat a partir du profil : ajoute les cles absentes (controles, zones de couleur, reglage d'ambiance),
+ * a null ; les valeurs deja presentes sont gardees (changement de base). Pose le type de police et le style de depart.
+ * @param {Object} profile - Profil valide
+ * @returns {void}
+ */
+export function initStateFromProfile(profile) {
+    if (!profile) return;
+    const keys = [
+        ...(profile.controls || []).map((c) => c.key),
+        ...(profile.colorZones || []).map((z) => z.key)
+    ];
+    if (profile.interiorPreset && profile.interiorPreset.key) keys.push(profile.interiorPreset.key);
+    keys.forEach((key) => {
+        if (!Object.prototype.hasOwnProperty.call(state.config, key)) state.config[key] = null;
+    });
+    const registration = profile.registration;
+    if (registration && state.config.fontType === null) {
+        state.config.fontType = registration.defaultFontType;
+        const styles = registration.styles && registration.styles[registration.defaultFontType];
+        if (state.config.style === null && styles && styles.length > 0) state.config.style = styles[0];
     }
 }
 

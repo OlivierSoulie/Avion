@@ -9,7 +9,19 @@ import { buildPayloadForSingleCamera } from './payload-builder.js';
 import { callLumiscapheAPI } from './api-client.js';
 import { callHotspotAPI, buildHotspotPayload } from './hotspot.js';
 import { enrichHotspotsWithColors } from '../utils/hotspot-helper.js';
-import { getDatabaseXML, getPDFCameras, validateConfigForDatabase } from './xml-parser.js';
+import { getPDFCameras, validateConfigForDatabase } from './xml-parser.js';
+import { requireProfile, getView } from '../profile/profile-store.js';
+
+/**
+ * @returns {string} Décor imposé à la vue PDF (views.pdf.decor)
+ * @throws {Error} Aucun profil, ou vue PDF absente du profil
+ */
+function getPdfDecor() {
+    requireProfile();
+    const view = getView('pdf');
+    if (!view) throw new Error('Vue "pdf" absente du profil');
+    return view.decor;
+}
 
 /**
  * Génère la vue PDF complète avec image + hotspots
@@ -23,11 +35,11 @@ export async function generatePDFView(pdfConfig) {
         // 1. Récupérer la config actuelle
         const config = getConfig();
 
-        // IMPORTANT : La vue PDF doit TOUJOURS utiliser le décor "Studio"
-        // Forcer Studio et valider pour obtenir la valeur correcte (Studio_Ground ou Studio_Ground_X)
+        // IMPORTANT : La vue PDF doit TOUJOURS utiliser le décor imposé par le profil (views.pdf.decor)
+        // Forcer ce décor et valider pour obtenir la valeur correcte du format de la base
         const configWithStudio = {
             ...config,
-            decor: 'Studio'
+            decor: getPdfDecor()
         };
         const { config: validatedConfig } = await validateConfigForDatabase(configWithStudio);
 
@@ -102,11 +114,10 @@ export async function generatePDFMosaic(pdfHotspots) {
         // 2. Récupérer la config actuelle
         const baseConfig = getConfig();
 
-        // IMPORTANT : La vue PDF doit TOUJOURS utiliser le décor "Studio"
-        // Forcer Studio et valider pour obtenir la valeur correcte (Studio_Ground ou Studio_Ground_X)
+        // IMPORTANT : La vue PDF doit TOUJOURS utiliser le décor imposé par le profil (views.pdf.decor)
         const configWithStudio = {
             ...baseConfig,
-            decor: 'Studio'
+            decor: getPdfDecor()
         };
         const { config } = await validateConfigForDatabase(configWithStudio);
 

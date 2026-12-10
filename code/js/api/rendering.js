@@ -8,6 +8,8 @@ import { buildPayload, buildPayloadForSingleCamera, buildOverviewPayload } from 
 import { callLumiscapheAPI, downloadImages } from './api-client.js';
 import { findCameraGroupId, getDatabaseXML, getCameraGroupOverview } from './xml-parser.js';
 import { setLastPayload } from '../state.js';
+import { requireProfile, getView } from '../profile/profile-store.js';
+import { pickCameras } from '../profile/profile-views.js';
 
 /**
  * FONCTION PRINCIPALE : Génère les rendus via l'API
@@ -137,23 +139,27 @@ async function fetchRenderImagesSingle(config) {
 export async function fetchOverviewImages(config) {
 
     try {
-        // 1. Récupérer les caméras du groupe Overview
+        // 1. Récupérer les caméras du groupe de la vue Overview (views.overview du profil)
+        requireProfile();
+        const view = getView('overview');
+        if (!view) throw new Error('Vue "overview" absente du profil');
         const cameras = await getCameraGroupOverview();
 
         if (cameras.length === 0) {
-            throw new Error('Aucune caméra trouvée dans le groupe Overview');
+            throw new Error(`Aucune caméra trouvée dans le groupe ${view.group}`);
         }
 
+        // Caméra principale (PNG transparent) et caméras secondaires (JPEG), aux indices du profil
+        const mainCamera = cameras[view.mainIndex];
 
-        // 2. Appel API pour caméra A (PNG transparent)
-        const payloadA = await buildOverviewPayload(cameras[0].id, true, config);
+        // 2. Appel API pour la caméra principale (PNG transparent)
+        const payloadA = await buildOverviewPayload(mainCamera.id, true, config);
         setLastPayload(payloadA); // Sauvegarder le dernier payload
         const imageAData = await callLumiscapheAPI(payloadA);
         const imageAValidated = await downloadImages(imageAData);
 
-        // 3. Appels API pour caméras B, C, D (JPEG)
-        // Limiter à 4 caméras au total (uniformité entre versions)
-        const secondaryCameras = cameras.slice(1, 4); // Prendre uniquement caméras 1, 2, 3 (B, C, D)
+        // 3. Appels API pour les caméras secondaires (JPEG)
+        const secondaryCameras = pickCameras(cameras, view.secondaryIndices);
         const secondaryPromises = secondaryCameras.map(async (camera) => {
             const payload = await buildOverviewPayload(camera.id, false, config);
             const imageData = await callLumiscapheAPI(payload);
@@ -166,16 +172,16 @@ export async function fetchOverviewImages(config) {
         // 4. Enrichir avec métadonnées
         const imageA = {
             url: imageAValidated[0].url,
-            cameraId: cameras[0].id,
-            cameraName: cameras[0].name,
-            groupName: 'Overview'
+            cameraId: mainCamera.id,
+            cameraName: mainCamera.name,
+            groupName: view.group
         };
 
         const enrichedSecondary = imagesSecondary.map((img, index) => ({
             url: img.url,
             cameraId: secondaryCameras[index].id,
             cameraName: secondaryCameras[index].name,
-            groupName: 'Overview'
+            groupName: view.group
         }));
 
         return {

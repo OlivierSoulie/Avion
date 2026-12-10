@@ -6,31 +6,17 @@
 
 import { getConfig } from '../state.js';
 import { getExteriorColorZones } from '../api/index.js';
+import { getColorZones } from '../profile/profile-store.js';
 
 /**
- * Mapping des noms de zones du JSON vers les clés config
- */
-const ZONE_NAME_MAP = {
-    'Zone A': 'zoneA',
-    'Zone B': 'zoneB',
-    'Zone C': 'zoneC',
-    'Zone D': 'zoneD',
-    'Zone A+': 'zoneAPlus',
-    'Zone A+ (WINGS)': 'zoneAPlus',
-    'ZONE A': 'zoneA',
-    'ZONE B': 'zoneB',
-    'ZONE C': 'zoneC',
-    'ZONE D': 'zoneD',
-    'ZONE A+': 'zoneAPlus'
-};
-
-/**
- * Normalise le nom d'une zone depuis le JSON vers la clé config
+ * Normalise le nom d'une zone depuis le JSON vers la clé config : correspondance exacte (casse comprise)
+ * avec `colorZones[].hotspotNames` du profil
  * @param {string} zoneName - Nom de la zone depuis le JSON (ex: "Zone A")
  * @returns {string|null} Clé de zone normalisée (ex: "zoneA") ou null si non reconnu
  */
 export function normalizeZoneName(zoneName) {
-    return ZONE_NAME_MAP[zoneName] || null;
+    const zone = getColorZones().find(z => (z.hotspotNames || []).includes(zoneName));
+    return zone ? zone.key : null;
 }
 
 /**

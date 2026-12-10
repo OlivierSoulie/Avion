@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "profiles": [
+    { "id": "tbm", "file": "tbm.json", "label": "TBM 960 / 980" },
+    { "id": "kodiak", "file": "kodiak.json", "label": "Kodiak 100 / 900" }
+  ]
+}
